@@ -54,6 +54,11 @@ function zipDirWithRootManifest(sourceDir, outZipPath) {
 
   // Verify zero web_accessible_resources (privacy fingerprinting prevention) and every referenced asset exists in ZIP.
   const manifest = JSON.parse(readFileSync(path.join(sourceDir, 'manifest.json'), 'utf8'));
+  const allowed = manifest.manifest_version === 3 ? ['activeTab', 'scripting', 'sidePanel', 'storage'] : ['activeTab', 'scripting', 'storage'];
+  if (manifest.version !== version || JSON.stringify([...(manifest.permissions ?? [])].sort()) !== JSON.stringify(allowed) ||
+      ['host_permissions', 'optional_host_permissions', 'optional_permissions', 'content_scripts'].some(key => manifest[key]?.length)) {
+    throw new Error('Unexpected package version, permissions or automatic injection in ' + sourceDir);
+  }
   if (manifest.web_accessible_resources && manifest.web_accessible_resources.length > 0) {
     throw new Error(`Privacy check failed: unexpected web_accessible_resources in ${sourceDir}/manifest.json`);
   }

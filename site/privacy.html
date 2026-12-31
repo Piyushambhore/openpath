@@ -23,20 +23,15 @@
     <main id="main">
       <article class="card">
         <h1>OpenPath Privacy Policy</h1>
-        <p><strong>Effective date:</strong> Pilot v0.2.0 · MIT Open Source</p>
+        <p>Applies to OpenPath 0.2.3</p>
         <p>This policy covers the OpenPath browser extension specifically. OpenPath runs locally on your device without servers, accounts, analytics, ads, or paid AI services.</p>
 
         <h2>What OpenPath reads locally while guiding you</h2>
         <p>Only after you click the OpenPath toolbar icon and tap <strong>Start guiding me</strong>, OpenPath reads visible, enabled, non-sensitive HTML form metadata in the active top-level tab (field type, label, legend, hint, required/format rules, and boolean completion status). Personal-looking patterns such as emails, long digit runs, PAN-like tokens, bearer tokens, and URL queries are scrubbed from extracted snippets.</p>
-        <p><em>Honest note:</em> On-device scanning still accesses visible non-sensitive page structure in memory while running. Nothing leaves your device.</p>
-
-        <h2>What OpenPath never accesses or stores</h2>
-        <ul>
-          <li>Typed form values (only boolean empty/filled/valid status).</li>
-          <li>Passwords, OTP/2FA codes, payment cards/CVVs, banking/IFSC/IBAN codes, identity numbers (Aadhaar, PAN, SSN, passport, etc.), medical-record numbers, secrets/tokens, or file uploads.</li>
-          <li>Browsing history, cookies, raw URL query parameters, or full page HTML.</li>
-          <li>Cross-origin embedded frames, closed shadow DOM, or custom <code>contenteditable</code> widgets.</li>
-        </ul>
+        <p>For fields classified as non-sensitive, OpenPath checks emptiness, length, selections and browser validity in the page. The guide receives status and metadata. Raw input values stay out of snapshots, messages and saved progress. Filters may miss personal information in website labels and hints.</p>
+        <p>OpenPath checks the active tab URL locally and retains only the origin in the scan. Temporary access follows the browser’s activeTab rules. Live guidance ends on navigation, tab switch or panel close. Read-aloud requires a voice the browser identifies as local.</p>
+        <h2>What OpenPath skips</h2>
+        <p>OpenPath uses field metadata to skip recognized passwords, OTPs, payment, banking, identity, medical-record, secret and file-upload fields. Unusual or mislabeled controls can be missed. Review private fields yourself. OpenPath does not inspect embedded frames, transmit information to a server, submit forms or make purchases.</p>
 
         <h2>Optional local storage</h2>
         <ul>

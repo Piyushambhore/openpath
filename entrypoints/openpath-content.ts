@@ -1,104 +1,73 @@
 import { defineUnlistedScript } from 'wxt/sandbox';
-import {
-  OPENPATH_MESSAGE_NAMESPACE,
-  isTrustedExtensionSender,
-  validateContentCommand,
-} from '@openpath/core/messages';
-import { sanitizeOrigin } from '@openpath/core/privacy';
-import type { OpenPathSnapshot } from '@openpath/core/schema';
+import { OPENPATH_MESSAGE_NAMESPACE as namespace, validateContentCommand } from '@openpath/core/messages';
 import { OpenPathDomController } from '@openpath/extension/domController';
 
 declare global {
   interface Window {
-    __openPathController?: OpenPathDomController;
+    __openPathListener?: boolean;
   }
 }
 
 export default defineUnlistedScript(() => {
-  // Only operate in top-level frame; cross-origin iframes are never injected or inspected.
-  if (window !== window.top) {
-    return;
-  }
+  if (window !== window.top || window.__openPathListener) return;
+  window.__openPathListener = true;
+  let endPrevious: (() => void) | undefined;
 
-  // Idempotent guard: reuse existing controller if user clicks Scan again on same document.
-  if (window.__openPathController) {
-    window.__openPathController.scanNow();
-    return;
-  }
-
-  const sendSnapshot = (snapshot: OpenPathSnapshot): void => {
-    const tabOrigin = sanitizeOrigin(window.location.href);
-    void chrome.runtime
-      .sendMessage({
-        namespace: OPENPATH_MESSAGE_NAMESPACE,
-        type: 'SNAPSHOT_UPDATED',
-        tabOrigin,
-        documentToken: snapshot.page.documentToken,
-        snapshot,
-      })
-      .catch(() => {
-        // Side panel may be closed; ignore benign delivery error.
-      });
-  };
-
-  const controller = new OpenPathDomController(document, {
-    onSnapshot: sendSnapshot,
-    debounceMs: 250,
-  });
-  window.__openPathController = controller;
-
-  chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
-    if (
-      !isTrustedExtensionSender(
-        { id: sender.id, url: sender.url, frameId: sender.frameId },
-        chrome.runtime.id
-      )
-    ) {
-      return false;
+  chrome.runtime.onConnect.addListener((port) => {
+    const sender = port.sender;
+    if (port.name !== namespace || sender?.id !== chrome.runtime.id ||
+        sender.tab || sender.url?.split('#')[0] !== chrome.runtime.getURL('sidepanel.html')) {
+      port.disconnect();
+      return;
     }
+    endPrevious?.();
+    let ended = false;
+    let action = 0;
+    const controller = new OpenPathDomController(document, {
+      onSnapshot(snapshot) {
+        port.postMessage({
+          namespace, type: 'SNAPSHOT_UPDATED', tabOrigin: location.origin,
+          documentToken: snapshot.page.documentToken, snapshot,
+        });
+      },
+      onError: failScan,
+      onClear() {
+        if (!ended) port.postMessage({ type: 'HIGHLIGHT_RESULT', action, shown: false });
+      },
+    });
 
-    const command = validateContentCommand(message);
-    if (!command) {
-      return false;
+    function failScan() {
+      if (ended) return;
+      port.postMessage({ type: 'SCAN_FAILED' });
+      end();
     }
-
-    switch (command.type) {
-      case 'PING':
-        sendResponse({
-          namespace: OPENPATH_MESSAGE_NAMESPACE,
-          type: 'PONG',
-        });
-        return false;
-      case 'SCAN_NOW': {
-        const snapshot = controller.scanNow();
-        sendResponse({
-          ok: true,
-          tabOrigin: sanitizeOrigin(window.location.href),
-          documentToken: controller.getDocumentToken(),
-          snapshot,
-        });
-        return false;
+    function end() {
+      if (ended) return;
+      ended = true;
+      controller.destroy();
+      window.removeEventListener('pagehide', end);
+      port.disconnect();
+      endPrevious = undefined;
+    }
+    endPrevious = end;
+    window.addEventListener('pagehide', end);
+    port.onDisconnect.addListener(end);
+    port.onMessage.addListener((raw) => {
+      const command = validateContentCommand(raw);
+      if (ended || !command || !Number.isSafeInteger(raw.action) || raw.action <= action ||
+          raw.expectedOrigin !== location.origin || raw.expectedDocumentToken !== controller.getDocumentToken()) return;
+      action = raw.action;
+      if (command.type === 'CLEAR_HIGHLIGHT') controller.clearHighlight();
+      if (command.type === 'HIGHLIGHT_FIELD') {
+        let shown: boolean;
+        try { shown = controller.highlightField(command.runtimeKey, command); } catch { return failScan(); }
+        port.postMessage({ type: 'HIGHLIGHT_RESULT', action, shown, failed: !shown });
       }
-      case 'HIGHLIGHT_FIELD': {
-        const focused = controller.highlightField(command.runtimeKey, {
-          expectedOrigin: command.expectedOrigin,
-          expectedDocumentToken: command.expectedDocumentToken,
-        });
-        sendResponse({ ok: focused });
-        return false;
-      }
-      case 'CLEAR_HIGHLIGHT': {
-        controller.clearHighlight();
-        sendResponse({ ok: true });
-        return false;
-      }
+    });
+    try {
+      controller.start();
+    } catch {
+      failScan();
     }
   });
-
-  window.addEventListener('pagehide', () => {
-    controller.destroy();
-    delete window.__openPathController;
-  });
-
-  controller.start();
 });

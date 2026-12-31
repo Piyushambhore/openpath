@@ -80,32 +80,30 @@ function assertManifestMinimal() {
   console.log('PASS manifest minimal:', { version: manifest.version, permissions: perms });
 }
 
+// Synthetic isolated-world substitute for rendering tests only. Native mode below
+// never calls this helper or grants a tab URL to the extension.
 async function injectBuiltContent(page, extId) {
-  await page.addScriptTag({
-    content: `
-      window.__openPathEvents = [];
-      if (!window.chrome) window.chrome = {};
-      if (!window.chrome.runtime) {
-        window.chrome.runtime = {
-          id: ${JSON.stringify(extId)},
-          onMessage: { addListener: (fn) => { window.__openPathListener = fn; } },
-          sendMessage: (msg) => { window.__openPathEvents.push(msg); return Promise.resolve({ ok: true }); }
-        };
-      }
-    `,
-  });
+  await page.evaluate((id) => {
+    window.chrome.runtime = {
+      id, getURL: path => 'chrome-extension://' + id + '/' + path,
+      onConnect: { addListener: fn => { window.connectFixture = fn; } },
+    };
+  }, extId);
   await page.addScriptTag({ content: readFileSync(path.join(EXT_DIR, 'openpath-content.js'), 'utf8') });
-  await page.waitForTimeout(150);
 }
 
 async function scanViaContent(page, extId) {
-  return page.evaluate(
-    (id) =>
-      new Promise((resolve) => {
-        window.__openPathListener({ namespace: 'openpath.v1', type: 'SCAN_NOW' }, { id, frameId: 0 }, resolve);
-      }),
-    extId
-  );
+  return page.evaluate(id => {
+    let result;
+    window.connectFixture({
+      name: 'openpath.v1',
+      sender: { id, url: 'chrome-extension://' + id + '/sidepanel.html' },
+      postMessage: message => { result = message; },
+      onMessage: { addListener: fn => { window.fixtureCommand = fn; } },
+      onDisconnect: { addListener() {} }, disconnect() {},
+    });
+    return result;
+  }, extId);
 }
 
 async function checkAndShot(panelPage, name, width, height = 680) {
@@ -129,12 +127,13 @@ async function main() {
   let context;
 
   try {
-    const executablePath = findBrowserCandidates()[0];
+    const executablePath = findBrowserCandidates().find(p => p.endsWith(process.argv.includes('--edge') ? 'msedge.exe' : 'chrome.exe'));
     if (!executablePath) throw new Error('No local Chromium executable found');
     console.log('Launching isolated Chromium:', executablePath);
 
     context = await chromium.launchPersistentContext(tempProfile, {
       executablePath,
+      chromiumSandbox: true,
       headless: false,
       ignoreDefaultArgs: ['--disable-extensions'],
       args: ['--enable-unsafe-extension-debugging', '--no-first-run', '--no-default-browser-check'],
@@ -168,6 +167,10 @@ async function main() {
     extId = extId ?? new URL(serviceWorker.url()).host;
     console.log('PASS service worker loaded:', extId);
 
+    const behavior = await serviceWorker.evaluate(() => chrome.sidePanel.getPanelBehavior());
+    if (behavior.openPanelOnActionClick !== false) throw new Error('Automatic panel toggle intercepts activeTab');
+    const page = context.pages()[0] ?? (await context.newPage());
+    await page.goto(baseUrl + '/practice.html');
     // Least-privilege check: tab URLs hidden & background injection blocked without toolbar gesture
     const visibleUrls = await serviceWorker.evaluate(async () => (await chrome.tabs.query({})).map((t) => t.url ?? null));
     if (visibleUrls.some((u) => u && u.startsWith('http://127.0.0.1:'))) {
@@ -175,7 +178,14 @@ async function main() {
     }
     console.log('PASS least-privilege verified: tab URLs hidden until user gesture');
 
-    const page = context.pages()[0] ?? (await context.newPage());
+    if (process.argv.includes('--native')) {
+      console.log('Click the OpenPath toolbar icon, Start guiding me, then Show me where on the practice form.');
+      await page.locator('#pr-name[data-openpath-highlight="true"]').waitFor({ timeout: 180000 });
+      if (!await page.evaluate(() => document.activeElement?.id === 'pr-name')) throw new Error('Missing page focus');
+      console.log('PASS native action, activeTab grant, panel scan, and practice highlight');
+      return;
+    }
+    console.log('Synthetic rendering checks only. Run with --native for browser toolbar verification.');
     await page.setViewportSize({ width: 920, height: 780 });
     await page.goto(`${baseUrl}/scholarship.html`, { waitUntil: 'domcontentloaded' });
     await page.evaluate(() => {
@@ -192,14 +202,11 @@ async function main() {
 
     // Highlight next required field on fixture page
     const nextField = snap.fields.find((f) => f.fieldId === snap.taskGraph.nextRequiredFieldId);
-    await page.evaluate(
-      ({ id, key }) =>
-        new Promise((resolve) => {
-          window.__openPathListener({ namespace: 'openpath.v1', type: 'HIGHLIGHT_FIELD', runtimeKey: key }, { id, frameId: 0 }, resolve);
-        }),
-      { id: extId, key: nextField.runtimeKey }
-    );
-    await page.waitForTimeout(200);
+    await page.evaluate(({ key, token }) => {
+      window.fixtureCommand({ namespace: 'openpath.v1', type: 'HIGHLIGHT_FIELD', runtimeKey: key,
+        expectedDocumentToken: token, expectedOrigin: location.origin, action: 1 });
+    }, { key: nextField.runtimeKey, token: snap.page.documentToken });
+    await page.locator('[data-openpath-highlight]').waitFor({ timeout: 3000 });
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fixture-highlighted.png'), fullPage: false });
     if ((await page.evaluate(() => window.__submitCount)) !== 0) throw new Error('Auto-submit detected!');
     console.log('PASS scholarship scan, highlight & zero auto-submit');
@@ -222,22 +229,20 @@ async function main() {
     await panelPage.selectOption('#openpath-locale', 'en');
     await panelPage.waitForTimeout(100);
 
-    // 2) First step screenshots at 320px & 420px (via service worker broadcast)
+    // Synthetic rendering only. Exercise the panel via a test port scoped to this page.
     const sendSnap = async (payload) => {
-      await serviceWorker.evaluate(
-        (msg) => {
-          chrome.runtime.sendMessage(msg).catch(() => {});
-        },
-        {
-          namespace: 'openpath.v1',
-          type: 'SNAPSHOT_UPDATED',
-          tabOrigin: payload.page.origin,
-          tabId: 1,
-          documentToken: payload.page.documentToken,
-          snapshot: payload,
-        }
-      );
-      await panelPage.waitForTimeout(200);
+      await panelPage.evaluate(snapshot => {
+        const origin = snapshot.page.origin;
+        chrome.tabs.query = async ({ windowId }) => [{ id: 1, windowId, url: origin }];
+        chrome.scripting.executeScript = async () => [{ frameId: 0, documentId: 'fixture' }];
+        chrome.tabs.connect = () => ({
+          onMessage: { addListener: fn => queueMicrotask(() => fn({ namespace: 'openpath.v1',
+            type: 'SNAPSHOT_UPDATED', tabOrigin: origin, documentToken: snapshot.page.documentToken, snapshot })) },
+          onDisconnect: { addListener() {} }, disconnect() {}, postMessage() {},
+        });
+      }, payload);
+      await panelPage.getByRole('button', { name: 'Start guiding me', exact: true }).click();
+      await panelPage.locator('.step-hero,.done-card').first().waitFor({ timeout: 5000 });
     };
 
     await sendSnap(snap);
@@ -261,12 +266,9 @@ async function main() {
     await panelPage.locator('button', { hasText: 'Back to guide' }).click();
     await panelPage.waitForTimeout(100);
 
-    // Clear stale snapshot on ACTIVE_TAB_CHANGED
     const resetTab = async () => {
-      await serviceWorker.evaluate(() => {
-        chrome.runtime.sendMessage({ namespace: 'openpath.v1', type: 'ACTIVE_TAB_CHANGED', reason: 'navigated', tabId: 1 }).catch(() => {});
-      });
-      await panelPage.waitForTimeout(180);
+      await panelPage.reload();
+      await panelPage.waitForSelector('button');
     };
 
     // 3) Error state screenshots at 320px & 420px (server-errors.html)

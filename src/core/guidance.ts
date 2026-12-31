@@ -200,11 +200,11 @@ export function buildLocalizedGuidance(
   const adapter = resolveSiteAdapter(origin);
   const adapterHint = matchAdapterHint(adapter, field.label, field.section);
 
-  const siteError = field.evidence.find((e) => e.source === 'aria-errormessage')?.text;
-  const siteHint = field.evidence.find(
+  const hint = field.evidence.find(
     (e) => e.source === 'aria-describedby' || e.source === 'inline-hint'
   )?.text;
 
+  const siteHint = !field.untrustedInstructionFlag && hint && !/redacted/i.test(hint) ? hint : undefined;
   const sourceTag =
     field.ruleSource === 'site-provided'
       ? locale === 'hi'
@@ -232,8 +232,7 @@ export function buildLocalizedGuidance(
   const localizedCaution = localizeUncertainty(field, locale);
 
   if (field.status === 'invalid') {
-    const reason = localizeReason(field, locale);
-    const localizedError = siteError ? `${reason} ${siteError}` : reason;
+    const localizedError = localizeReason(field, locale);
     return {
       sentence: localizedError,
       sourceTag,

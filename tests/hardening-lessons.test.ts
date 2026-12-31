@@ -87,6 +87,10 @@ describe('ClearPath lessons regression guards', () => {
       vi.advanceTimersByTime(40);
       expect(speak).toHaveBeenCalledTimes(2);
       stopSpeech();
+      mockVoices.pop();
+      expect(speakSafeText('Local only', 'en').started).toBe(false);
+      vi.advanceTimersByTime(40);
+      expect(speak).toHaveBeenCalledTimes(2);
     } finally {
       if (origSynth) Object.defineProperty(window, 'speechSynthesis', origSynth);
       else delete (window as unknown as Record<string, unknown>).speechSynthesis;

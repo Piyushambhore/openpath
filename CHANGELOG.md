@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3
+
+- Restore temporary tab access through the native Chrome and Edge toolbar action. Separate missing access, unsupported pages, injection failures and disconnected guides.
+- Keep guidance tied to the panel window and top document. Stop observers on disconnect and reject stale highlights.
+- Refine onboarding, progress, narrow layouts, review and English, Hindi and Marathi recovery messages.
+- Bound metadata scans, avoid duplicate initial scans, group radio inputs by form and name, and load speech only on request with a verified local voice.
+- Add native toolbar verification, regression coverage and manifest checks for both release archives.
+
 ## 0.2.0 (Release Candidate)
 
 ### Security & Privacy Hardening

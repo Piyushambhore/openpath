@@ -1,10 +1,6 @@
-# OpenPath Privacy Policy (Draft for v0.2.0 Store Review)
+# OpenPath Privacy Policy
 
-**Effective date:** Draft — update before publishing to any browser store.  
-**Project:** OpenPath (MIT-licensed, local-first browser extension).  
-**Contact / Support:** `[Replace with maintainer support email or public GitHub Issues URL before publishing]`
-
-> Note: This policy describes OpenPath specifically. It is not a Microsoft or Google privacy statement.
+Applies to OpenPath 0.2.3. For support, use [GitHub Issues](https://github.com/Piyushambhore/openpath/issues) without including personal data.
 
 ## 1. Summary
 
@@ -12,20 +8,18 @@ OpenPath is a **local-first, offline** browser assistant that helps users read a
 
 ## 2. What OpenPath Accesses (On-Device Only)
 
-When **you** explicitly click the OpenPath toolbar icon and click **Scan current page**, OpenPath inspects the active tab's top-level document in memory to extract:
+When **you** explicitly click the OpenPath toolbar icon and click **Start guiding me**, OpenPath inspects the active tab's top-level document in memory to extract:
 
 - Visible, enabled, non-sensitive form-field metadata (field type, label, fieldset legend, `aria-describedby` / hint text, required/format constraints, boolean completion status).
 - Visible validation error cues, session-timeout banners, CAPTCHA/login notices, and counts of skipped/unsupported elements (hidden, disabled, sensitive, cross-origin frames, custom ARIA/`contenteditable`, open shadow roots).
 
-Honest limit: "on-device" does **not** mean zero page access. OpenPath reads visible non-sensitive page structure locally while you use it. Personal-looking patterns (emails, PAN-like tokens, long digit runs, query strings, bearer tokens) are scrubbed from extracted snippets before display or read-aloud.
+For controls classified as non-sensitive, the extension checks emptiness, length, selection and browser validity on the page. The guide receives status and metadata. Raw input values stay out of snapshots, messages and saved progress. Labels and hints are website text. Pattern filters can miss personal information embedded in that text.
 
-## 3. What OpenPath Never Accesses, Collects, or Shares
+The extension checks the current tab URL locally for web page access and retains only the origin in the scan. Temporary access follows the browser’s activeTab rules. Changing tabs, navigating or closing the panel stops live guidance. Read-aloud requires a voice the browser identifies as local.
 
-- Never reads or stores typed form values (only boolean `hasValue` / validation status).
-- Never reads password, OTP/2FA, payment/card/CVV, banking/IFSC/IBAN, identity (Aadhaar/PAN/SSN/passport/etc.), medical-record, secret/token, or file-upload fields.
-- Never collects browsing history, cookies, raw URL query parameters, or full HTML.
-- Never transmits any data to third parties or external servers.
-- Never executes remote scripts, auto-types, clicks submit, or makes payments.
+## 3. What OpenPath skips
+
+OpenPath uses control type, autocomplete and other metadata to skip recognized password, OTP, payment, banking, identity, medical-record, secret and file-upload inputs. Classification may miss unusual or mislabeled controls. Review private fields yourself. The guide does not inspect embedded frames, send information to a server, submit forms or make purchases.
 
 ## 4. Optional Local Storage
 
@@ -35,16 +29,11 @@ OpenPath stores only two types of local data in your browser's `chrome.storage.l
 2. **Optional Progress Checkpoint (OFF by default):** Only if you explicitly enable it and click **Save checkpoint now**, OpenPath stores:
    - Schema version
    - Origin only (`scheme + host + port` — no path, query, or hash)
-   - Non-reversible structural form fingerprint hash
+   - Structural form fingerprint
    - Non-personal completed field IDs (never values or labels)
-   - Creation, update, and expiry timestamps (default 24 hours; pruned automatically on expiry)
+   - Creation, update, and expiry timestamps (default 24 hours; checked on access and worker startup)
 
 ## 5. User Controls & Deletion
 
-- Disable the checkpoint toggle or click **Delete checkpoint** in the **Privacy** tab at any time.
-- Uninstalling OpenPath removes all extension-local storage immediately.
-- OpenPath never changes your default search engine, homepage, or new-tab page.
-
-## 6. Changes & Contact
-
-Before any public release, host this policy at a stable public HTTPS URL and enter that URL in Partner Center / Chrome Web Store disclosures.
+- Use **More → Save progress** to delete the checkpoint for the current form.
+- Uninstalling OpenPath removes the extension’s local storage.

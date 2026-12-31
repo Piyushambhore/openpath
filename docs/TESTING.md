@@ -16,7 +16,7 @@ Covered areas:
 - `tests/messages.test.ts` — extension ID, top-frame, origin-match, runtime-key, and forbidden-key schema validation.
 - `tests/i18n.test.ts` — complete EN/HI/MR strings, non-translation disclaimer, multilingual glossary matching.
 - `tests/resilience.test.ts` — debounced `MutationObserver`, zero auto-submit, zero field mutation, user-action-only highlight/focus.
-- `tests/fixtures-smoke.test.ts` — parses all 10 synthetic fixture pages and verifies zero secret leakage.
+- `tests/fixtures-smoke.test.ts` — parses the synthetic fixture pages and verifies zero secret leakage.
 
 ## Build Verification
 
@@ -26,16 +26,15 @@ npm run build
 npm run build:firefox
 ```
 
-## Real Unpacked Chromium Verification
+## Chromium verification on Windows
 
-```bash
-npm run verify:chromium
-```
+Run npm run verify:chromium for the synthetic rendering, privacy and layout suite. Its fixture port simulates panel messages and cannot establish a native toolbar grant.
 
-Launches Chromium in an **isolated temporary user profile** (never touches the user's normal browser profile), loads `.output/chrome-mv3`, serves local synthetic fixtures on `127.0.0.1`, verifies:
-1. Extension loads cleanly with expected minimal manifest permissions (no `<all_urls>`, no `history`, no `cookies`).
-2. Zero external network requests during extension load and fixture scanning.
-3. Side panel renders cleanly and executes interactive Scan / Tab switching / Language switch / Highlight actions.
-4. No typed sensitive values appear in `chrome.storage.local` or snapshots.
-5. No automatic form submission occurs.
-6. Captures screenshots of fixture + side panel for manual review.
+After building, run each of the following in turn.
+
+    npm run verify:chromium -- --native
+    npm run verify:chromium -- --native --edge
+
+In the disposable profile on the practice form, pin OpenPath if needed. Click the real toolbar button, Start guiding me and Show me where. Each invocation checks the initial lack of URL access, the disabled automatic panel toggle and actual focus and highlighting on the practice input. It times out after three minutes. Do not submit the form.
+
+Also check the public Selenium web form, private field exclusions, a new tab, localized help, validation and review, and the SPA conditional fixture. Use simulated answers only in local fixtures. The Firefox build requires separate native testing.

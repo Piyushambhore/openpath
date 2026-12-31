@@ -53,6 +53,7 @@ export interface ScanOptions {
   readonly now?: () => Date;
   /** Whether to stamp ephemeral data-openpath-key attributes for safe user-triggered focus. */
   readonly stampRuntimeKeys?: boolean;
+  readonly registerTarget?: (key: string, element: HTMLElement) => void;
   /** Override origin for tests running in jsdom with about:blank. */
   readonly originOverride?: string;
   /** Ephemeral per-document token attached to snapshot for stale-update protection. */
@@ -147,6 +148,22 @@ function isButtonLikeInput(el: FormControl): boolean {
   return type === 'submit' || type === 'button' || type === 'reset' || type === 'image';
 }
 
+// Avoid materializing whole subtrees or copying editable text into evidence.
+function metadataText(root: Element, max = 400): string {
+  const skip = 'input,select,textarea,script,style,output,[hidden],[inert],[aria-hidden="true"],[contenteditable],[role="textbox"],[role="combobox"]';
+  if (root.closest(skip)) return '';
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: node => node.nodeType === 1 && (node as Element).matches(skip) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  });
+  let text = '';
+  for (let i = 0; i < 240 && text.length < max; i++) {
+    const node = walker.nextNode();
+    if (!node) break;
+    if (node.nodeType === 3) text += (node.nodeValue ?? '').slice(0, max - text.length);
+  }
+  return text;
+}
+
 function getTextFromIdList(
   doc: Document,
   idList: string | null,
@@ -160,7 +177,7 @@ function getTextFromIdList(
     if (!id) continue;
     const node = doc.getElementById(id);
     if (node) {
-      const res = sanitizeUntrustedTextWithMeta(node.textContent, maxLength);
+      const res = sanitizeUntrustedTextWithMeta(metadataText(node), maxLength);
       onRedacted(res.redactedCount);
       if (res.text) parts.push(res.text);
     }
@@ -180,16 +197,14 @@ function findExplicitLabels(doc: Document, el: FormControl, onRedacted: (n: numb
         : rawId.replace(/["\\]/g, '\\$&');
     const labels = doc.querySelectorAll(`label[for="${escaped}"]`);
     labels.forEach((lbl) => {
-      const res = sanitizeUntrustedTextWithMeta(lbl.textContent, 160);
+      const res = sanitizeUntrustedTextWithMeta(metadataText(lbl), 160);
       onRedacted(res.redactedCount);
       if (res.text) results.push(res.text);
     });
   }
   const wrappingLabel = el.closest('label');
   if (wrappingLabel) {
-    const clone = wrappingLabel.cloneNode(true) as HTMLElement;
-    clone.querySelectorAll('select, textarea, input, script, style').forEach((n) => n.remove());
-    const res = sanitizeUntrustedTextWithMeta(clone.textContent, 160);
+    const res = sanitizeUntrustedTextWithMeta(metadataText(wrappingLabel), 160);
     onRedacted(res.redactedCount);
     if (res.text && !results.includes(res.text)) {
       results.push(res.text);
@@ -203,7 +218,7 @@ function findFieldsetLegend(el: Element, onRedacted: (n: number) => void): strin
   if (!fs) return '';
   const legend = fs.querySelector(':scope > legend');
   if (!legend) return '';
-  const res = sanitizeUntrustedTextWithMeta(legend.textContent, 120);
+  const res = sanitizeUntrustedTextWithMeta(metadataText(legend), 120);
   onRedacted(res.redactedCount);
   return res.text;
 }
@@ -213,13 +228,13 @@ function findNearestSectionHeading(el: Element, onRedacted: (n: number) => void)
   if (container) {
     const legend = container.querySelector(':scope > legend');
     if (legend) {
-      const res = sanitizeUntrustedTextWithMeta(legend.textContent, 120);
+      const res = sanitizeUntrustedTextWithMeta(metadataText(legend), 120);
       onRedacted(res.redactedCount);
       if (res.text) return res.text;
     }
     const heading = container.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > [role="heading"]');
     if (heading) {
-      const res = sanitizeUntrustedTextWithMeta(heading.textContent, 120);
+      const res = sanitizeUntrustedTextWithMeta(metadataText(heading), 120);
       onRedacted(res.redactedCount);
       if (res.text) return res.text;
     }
@@ -232,7 +247,7 @@ function findInlineHint(el: Element, onRedacted: (n: number) => void): string {
   if (!parent) return '';
   const hintNode = parent.querySelector('.hint, .help, .help-text, .field-hint, [data-hint], small');
   if (hintNode && !hintNode.contains(el)) {
-    const res = sanitizeUntrustedTextWithMeta(hintNode.textContent, 200);
+    const res = sanitizeUntrustedTextWithMeta(metadataText(hintNode), 200);
     onRedacted(res.redactedCount);
     return res.text;
   }
@@ -245,9 +260,9 @@ function findVisibleSiteError(doc: Document, el: FormControl, onRedacted: (n: nu
   if (errId) {
     const errNode = doc.getElementById(errId.trim());
     if (errNode && !isHiddenOrInert(errNode, doc)) {
-      const res = sanitizeUntrustedTextWithMeta(errNode.textContent, 200);
+      const res = sanitizeUntrustedTextWithMeta(metadataText(errNode), 200);
       onRedacted(res.redactedCount);
-      if (res.text) return res.text;
+      if (res.text) return 'Check the error on the website.';
     }
   }
 
@@ -258,9 +273,9 @@ function findVisibleSiteError(doc: Document, el: FormControl, onRedacted: (n: nu
       '.error, .field-error, .invalid-feedback, .server-error, [data-error], [role="alert"]'
     );
     if (errNode && !errNode.contains(el) && !isHiddenOrInert(errNode, doc)) {
-      const res = sanitizeUntrustedTextWithMeta(errNode.textContent, 200);
+      const res = sanitizeUntrustedTextWithMeta(metadataText(errNode), 200);
       onRedacted(res.redactedCount);
-      if (res.text) return res.text;
+      if (res.text) return 'Check the error on the website.';
     }
   }
   return '';
@@ -358,12 +373,11 @@ function detectUnsupportedWidgets(doc: Document): { total: number; summary: Unsu
 
 function detectOpenShadowRoots(doc: Document): number {
   let count = 0;
-  const all = doc.querySelectorAll('*');
-  const limit = Math.min(all.length, 2500);
-  for (let i = 0; i < limit; i++) {
-    if ((all[i] as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot) {
-      count += 1;
-    }
+  const elements = doc.createTreeWalker(doc, NodeFilter.SHOW_ELEMENT);
+  for (let i = 0; i < 2500; i++) {
+    const element = elements.nextNode() as Element | null;
+    if (!element) break;
+    if (element.shadowRoot) count++;
   }
   return count;
 }
@@ -388,13 +402,13 @@ function detectSessionAndAuthSignals(
 
   candidates.forEach((node) => {
     if (isHiddenOrInert(node, doc)) return;
-    const res = sanitizeUntrustedTextWithMeta(node.textContent, 240);
+    const res = sanitizeUntrustedTextWithMeta(metadataText(node), 240);
     onRedacted(res.redactedCount);
     const text = res.text;
     if (!text) return;
     if (!sessionExpiredDetected && SESSION_EXPIRED_PATTERNS.some((re) => re.test(text))) {
       sessionExpiredDetected = true;
-      sessionExpiredEvidence = text;
+      sessionExpiredEvidence = 'Page text indicates your session may have expired.';
     }
     if (!authOrCaptchaDetected && AUTH_CAPTCHA_PATTERNS.some((re) => re.test(text))) {
       authOrCaptchaDetected = true;
@@ -402,7 +416,7 @@ function detectSessionAndAuthSignals(
   });
 
   if (!sessionExpiredDetected && doc.body) {
-    const bodyHead = sanitizeUntrustedTextWithMeta(doc.body.textContent?.slice(0, 1200) ?? '', 800);
+    const bodyHead = sanitizeUntrustedTextWithMeta(metadataText(doc.body, 1200), 800);
     onRedacted(bodyHead.redactedCount);
     if (SESSION_EXPIRED_PATTERNS.some((re) => re.test(bodyHead.text))) {
       sessionExpiredDetected = true;
@@ -482,13 +496,25 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
     redactedPatternCount += count;
   };
 
+  if (doc.getElementsByTagName('*').length > 50000) throw new RangeError('Page exceeds scan limit');
   const forms = Array.from(doc.querySelectorAll('form')).filter((f) => !isHiddenOrInert(f, doc));
   const formIndexMap = new Map<Element, number>();
   forms.forEach((form, idx) => formIndexMap.set(form, idx));
   const multiForm = forms.length > 1;
 
-  const allControls = Array.from(doc.querySelectorAll(CONTROL_SELECTOR)).filter(isControlElement);
+  const controls = doc.querySelectorAll(CONTROL_SELECTOR);
+  if (controls.length > 3000) throw new RangeError('Form exceeds control limit');
+  const allControls = Array.from(controls).filter(isControlElement);
   const duplicateIds = detectDuplicateIds(doc);
+  const radioGroups = new Map<HTMLFormElement | null, Map<string, HTMLInputElement[]>>();
+  for (const control of allControls) {
+    if (!(control instanceof HTMLInputElement) || control.type !== 'radio' || !control.name) continue;
+    const groups = radioGroups.get(control.form) ?? new Map<string, HTMLInputElement[]>();
+    const members = groups.get(control.name) ?? [];
+    members.push(control);
+    groups.set(control.name, members);
+    radioGroups.set(control.form, groups);
+  }
 
   let excludedHiddenCount = 0;
   let excludedDisabledCount = 0;
@@ -511,7 +537,7 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
   );
 
   for (const el of allControls) {
-    if (fields.length >= MAX_SNAPSHOT_FIELDS) break;
+    if (fields.length >= MAX_SNAPSHOT_FIELDS) throw new RangeError('Form exceeds field limit');
     if (isButtonLikeInput(el)) {
       if (el instanceof HTMLInputElement && el.type.toLowerCase() === 'submit') {
         hasSubmitControl = true;
@@ -547,7 +573,7 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
       autocomplete: rawAutocomplete,
       name: rawName,
       id: rawId,
-      label: [...explicitLabels, ariaLabelledBy, legend].filter(Boolean).join(' '),
+      label: [...explicitLabels, ariaLabelledBy, legend, el.getAttribute('placeholder'), el.getAttribute('title')].filter(Boolean).join(' '),
       ariaLabel,
     });
 
@@ -565,28 +591,25 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
       continue;
     }
 
-    const enclosingForm = el.closest('form');
+    const enclosingForm = el.form;
     const formIndex = enclosingForm ? (formIndexMap.get(enclosingForm) ?? 0) : 0;
 
     // Collapse radio buttons sharing the same form + name into one logical field.
     let radioGroupChecked: boolean | undefined;
     let groupKey: string | undefined;
+    let radioCount: number | undefined;
+    let radioRequired = false;
     if (kind === 'radio' && rawName) {
-      groupKey = `f${formIndex}:radio:${sanitizeIdentifier(rawName).slice(0, 24)}`;
-      if (processedRadioGroups.has(groupKey)) {
-        continue;
-      }
-      processedRadioGroups.add(groupKey);
-      const groupMembers = allControls.filter(
-        (candidate): candidate is HTMLInputElement =>
-          candidate instanceof HTMLInputElement &&
-          candidate.type.toLowerCase() === 'radio' &&
-          candidate.name === rawName &&
-          candidate.closest('form') === enclosingForm &&
-          !isHiddenOrInert(candidate, doc) &&
-          !isDisabledControl(candidate)
-      );
-      radioGroupChecked = groupMembers.some((m) => m.checked);
+      const identity = JSON.stringify([enclosingForm ? formIndex : -1, rawName]);
+      if (processedRadioGroups.has(identity)) continue;
+      processedRadioGroups.add(identity);
+      groupKey = 'f' + formIndex + ':radio:' + processedRadioGroups.size;
+      const groupMembers = radioGroups.get(enclosingForm)?.get(rawName)?.filter(
+        member => !isHiddenOrInert(member, doc) && !isDisabledControl(member)
+      ) ?? [];
+      radioCount = groupMembers.length;
+      radioGroupChecked = groupMembers.some(member => member.checked);
+      radioRequired = groupMembers.some(member => member.required || member.getAttribute('aria-required') === 'true');
     }
 
     const evidence: FieldEvidence[] = [];
@@ -718,11 +741,13 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
     });
 
     const runtimeKey = `op-${fields.length + 1}-${fieldId.slice(-8)}`;
+    options.registerTarget?.(runtimeKey, el);
     if (stampRuntimeKeys) {
       el.setAttribute('data-openpath-key', runtimeKey);
     }
 
-    const constraints = buildConstraints(el, kind, label, `${describedBy} ${inlineHint}`);
+    const baseConstraints = buildConstraints(el, kind, label, `${describedBy} ${inlineHint}`);
+    const constraints = radioRequired ? { ...baseConstraints, required: true, requiredSource: 'site-provided' as const } : baseConstraints;
     if (constraints.formatHint && evidence.length < MAX_EVIDENCE_PER_FIELD) {
       evidence.push({
         text: constraints.formatHint,
@@ -748,15 +773,7 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
     const optionCount =
       el instanceof HTMLSelectElement
         ? Array.from(el.options).filter((opt) => !opt.disabled && opt.value.trim() !== '').length
-        : kind === 'radio' && rawName
-          ? allControls.filter(
-              (c) =>
-                c instanceof HTMLInputElement &&
-                c.type.toLowerCase() === 'radio' &&
-                c.name === rawName &&
-                c.closest('form') === enclosingForm
-            ).length
-          : undefined;
+        : radioCount;
 
     if (rawId) rawIdToFieldId.set(rawId, fieldId);
     if (rawName) rawNameToFieldId.set(rawName, fieldId);

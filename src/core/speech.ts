@@ -49,7 +49,7 @@ function pickLocalVoice(
   locale: SupportedLocale
 ): { voice?: SpeechSynthesisVoice; usedLang: string; usedFallback: boolean } {
   const candidates = LOCALE_VOICE_FALLBACKS[locale];
-  const localVoices = voices.filter((v) => v.localService !== false);
+  const localVoices = voices.filter((v) => v.localService === true);
 
   for (let i = 0; i < candidates.length; i++) {
     const tag = candidates[i]!.toLowerCase();
@@ -73,6 +73,7 @@ function pickLocalVoice(
 
 export function stopSpeech(): void {
   activeGeneration += 1;
+  lastSpokenText = '';
   if (typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined') {
     window.speechSynthesis.cancel();
   }
@@ -132,6 +133,7 @@ export function speakSafeText(
   const voices = window.speechSynthesis.getVoices();
   const picked = pickLocalVoice(voices, locale);
 
+  if (!picked.voice) return { started: false, usedFallback: false, localOnly: true };
   const wasActive = window.speechSynthesis.speaking || window.speechSynthesis.pending;
   window.speechSynthesis.cancel();
 

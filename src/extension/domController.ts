@@ -8,16 +8,32 @@ const STYLE_ID = 'openpath-highlight-style';
 
 const DEBOUNCE_MS = 250;
 
+function affectsForm(record: MutationRecord): boolean {
+  if (record.type === 'characterData') {
+    return Boolean(record.target.parentElement?.closest('label,legend,form,[role="alert"],[id],.hint,.error'));
+  }
+  if (record.type === 'attributes' && (record.attributeName === 'class' || record.attributeName === 'style')) {
+    const el = record.target as Element;
+    const selector = 'form,input,select,textarea,label,legend,[role="alert"],[aria-invalid],.error,.hint';
+    return el.matches(selector) || !!el.closest('form') || !!el.querySelector(selector);
+  }
+  return record.type !== 'childList' || [...record.addedNodes, ...record.removedNodes].some(
+    node => !(node instanceof Element && node.id === OVERLAY_ID)
+  );
+}
+
 export interface DomControllerOptions {
   readonly onSnapshot: (snapshot: OpenPathSnapshot) => void;
   readonly debounceMs?: number;
+  readonly onClear?: () => void;
+  readonly onError?: () => void;
 }
 
 /**
  * Runtime content controller.
  * - Binds scans to an ephemeral per-document token to reject cross-navigation stale highlights.
  * - Debounces MutationObserver updates for dynamic SPA forms.
- * - Listens to native form events (input, change, blur, invalid, reset).
+ * - Listens to native form events (input, change, invalid, reset).
  * - Highlights and focuses fields ONLY when explicitly triggered by the user.
  * - Never writes field values, never clicks buttons, never submits forms.
  */
@@ -30,6 +46,11 @@ export class OpenPathDomController {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private currentHighlightedEl: HTMLElement | null = null;
   private active = false;
+  private readonly targets = new Map<string, HTMLElement>();
+  private readonly onClear?: () => void;
+  private readonly onError?: () => void;
+  private badge?: HTMLElement;
+  private style?: HTMLElement;
 
   private readonly handleFormActivity = (): void => {
     this.scheduleScan();
@@ -47,6 +68,8 @@ export class OpenPathDomController {
 
   constructor(doc: Document, options: DomControllerOptions) {
     this.doc = doc;
+    this.onClear = options.onClear;
+    this.onError = options.onError;
     this.onSnapshot = options.onSnapshot;
     this.debounceMs = options.debounceMs ?? DEBOUNCE_MS;
     this.documentToken = generateDocumentToken();
@@ -61,7 +84,6 @@ export class OpenPathDomController {
       this.active = true;
       this.doc.addEventListener('input', this.handleFormActivity, true);
       this.doc.addEventListener('change', this.handleFormActivity, true);
-      this.doc.addEventListener('blur', this.handleFormActivity, true);
       this.doc.addEventListener('invalid', this.handleInvalid, true);
       this.doc.addEventListener('reset', this.handleFormActivity, true);
       this.doc.addEventListener('keydown', this.handleKeyDown, true);
@@ -71,10 +93,15 @@ export class OpenPathDomController {
   }
 
   scanNow(): OpenPathSnapshot {
+    if (this.debounceTimer !== null) clearTimeout(this.debounceTimer);
+    this.debounceTimer = null;
+    this.targets.clear();
     const snapshot = scanDocument(this.doc, {
-      stampRuntimeKeys: true,
+      stampRuntimeKeys: false,
+      registerTarget: (key, el) => this.targets.set(key, el),
       documentToken: this.documentToken,
     });
+    if (this.currentHighlightedEl && !Array.from(this.targets.values()).includes(this.currentHighlightedEl)) this.clearHighlight();
     this.onSnapshot(snapshot);
     return snapshot;
   }
@@ -93,15 +120,17 @@ export class OpenPathDomController {
       }
     }
 
-    const safeKey = runtimeKey.replace(/[^a-zA-Z0-9_-]/g, '');
-    if (!safeKey) return false;
-
-    const target = this.doc.querySelector(`[data-openpath-key="${safeKey}"]`);
-    if (!(target instanceof HTMLElement)) {
-      return false;
+    const target = this.targets.get(runtimeKey);
+    if (!this.active || !target?.isConnected || target.ownerDocument !== this.doc ||
+        target.matches(':disabled, [type="password" i], [type="file" i], [type="hidden" i]') ||
+        target.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+    // Revalidate if the page changed between the scan and the user's click.
+    if (this.debounceTimer !== null || this.observer?.takeRecords().some(affectsForm)) {
+      this.scanNow();
+      if (this.targets.get(runtimeKey) !== target) return false;
     }
-
-    this.clearHighlight();
+    if (this.currentHighlightedEl === target && this.doc.activeElement === target) return true;
+    if (this.currentHighlightedEl) this.clearHighlight();
     this.ensureHighlightStyles();
 
     target.setAttribute(HIGHLIGHT_ATTR, 'true');
@@ -137,10 +166,9 @@ export class OpenPathDomController {
       this.currentHighlightedEl.removeAttribute(HIGHLIGHT_ATTR);
       this.currentHighlightedEl = null;
     }
-    const overlay = this.doc.getElementById(OVERLAY_ID);
-    if (overlay) {
-      overlay.remove();
-    }
+    this.badge?.remove();
+    this.badge = undefined;
+    this.onClear?.();
   }
 
   destroy(): void {
@@ -156,12 +184,11 @@ export class OpenPathDomController {
     this.clearHighlight();
     this.doc.removeEventListener('input', this.handleFormActivity, true);
     this.doc.removeEventListener('change', this.handleFormActivity, true);
-    this.doc.removeEventListener('blur', this.handleFormActivity, true);
     this.doc.removeEventListener('invalid', this.handleInvalid, true);
     this.doc.removeEventListener('reset', this.handleFormActivity, true);
     this.doc.removeEventListener('keydown', this.handleKeyDown, true);
-    const styleEl = this.doc.getElementById(STYLE_ID);
-    if (styleEl) styleEl.remove();
+    this.style?.remove();
+    this.targets.clear();
   }
 
   private scheduleScan(): void {
@@ -172,7 +199,7 @@ export class OpenPathDomController {
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
       if (this.active) {
-        this.scanNow();
+        try { this.scanNow(); } catch { this.onError?.(); }
       }
     }, this.debounceMs);
   }
@@ -180,40 +207,22 @@ export class OpenPathDomController {
   private startObserver(): void {
     if (typeof MutationObserver === 'undefined' || !this.doc.body) return;
     this.observer = new MutationObserver((mutations) => {
-      let relevant = false;
-      for (const m of mutations) {
-        if (m.target instanceof Element) {
-          if (m.target.id === OVERLAY_ID || m.target.id === STYLE_ID) {
-            continue;
-          }
-        }
-        if (m.type === 'attributes') {
-          if (
-            m.attributeName === 'data-openpath-key' ||
-            m.attributeName === HIGHLIGHT_ATTR
-          ) {
-            continue;
-          }
-        }
-        relevant = true;
-        break;
-      }
-      if (relevant) {
-        this.scheduleScan();
-      }
+      if (mutations.some(affectsForm)) this.scheduleScan();
     });
 
     this.observer.observe(this.doc.body, {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['hidden', 'disabled', 'required', 'aria-required', 'aria-invalid', 'aria-hidden', 'style', 'class'],
+      characterData: true,
+      attributeFilter: ['type', 'name', 'id', 'autocomplete', 'aria-label', 'aria-labelledby', 'aria-describedby', 'aria-disabled', 'inert', 'min', 'max', 'minlength', 'maxlength', 'pattern', 'hidden', 'disabled', 'required', 'aria-required', 'aria-invalid', 'aria-hidden', 'style', 'class'],
     });
   }
 
   private ensureHighlightStyles(): void {
-    if (this.doc.getElementById(STYLE_ID)) return;
+    if (this.style?.isConnected) return;
     const style = this.doc.createElement('style');
+    this.style = style;
     style.id = STYLE_ID;
     style.textContent = `
       [${HIGHLIGHT_ATTR}="true"] {
@@ -255,9 +264,8 @@ export class OpenPathDomController {
   }
 
   private showStatusBadge(target: HTMLElement): void {
-    const existing = this.doc.getElementById(OVERLAY_ID);
-    if (existing) existing.remove();
     const badge = this.doc.createElement('div');
+    this.badge = badge;
     badge.id = OVERLAY_ID;
     badge.setAttribute('role', 'status');
     badge.setAttribute('aria-live', 'polite');

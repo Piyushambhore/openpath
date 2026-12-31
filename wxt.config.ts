@@ -21,7 +21,7 @@ export default defineConfig({
       short_name: 'OpenPath',
       description:
         'Local-first, accessible assistant for completing complex web forms independently. No servers, no tracking, no auto-submit.',
-      version: '0.2.2',
+      version: '0.2.3',
       permissions:
         browser === 'firefox'
           ? (['activeTab', 'scripting', 'storage'] as const)

@@ -17,10 +17,12 @@ export function evaluateFieldStatus(
   radioGroupChecked?: boolean,
   hasVisibleSiteError?: boolean
 ): FieldValidationOutcome {
+  const siteInvalid = el.getAttribute('aria-invalid') === 'true' || el.validity?.customError;
+  if (el.validity?.badInput) return { status: 'invalid', reason: 'Invalid value format', hasValue: false };
   if (kind === 'radio') {
     const checked = radioGroupChecked ?? (el instanceof HTMLInputElement ? el.checked : false);
-    if (hasVisibleSiteError) {
-      return { status: 'invalid', reason: 'Visible site error message shown', hasValue: checked };
+    if (hasVisibleSiteError || siteInvalid) {
+      return { status: 'invalid', reason: hasVisibleSiteError ? 'Visible site error message shown' : 'Marked invalid by the site', hasValue: checked };
     }
     if (checked) {
       return { status: 'valid', reason: 'Selection made', hasValue: true };
@@ -33,8 +35,8 @@ export function evaluateFieldStatus(
 
   if (kind === 'checkbox') {
     const checked = el instanceof HTMLInputElement ? el.checked : false;
-    if (hasVisibleSiteError) {
-      return { status: 'invalid', reason: 'Visible site error message shown', hasValue: checked };
+    if (hasVisibleSiteError || siteInvalid) {
+      return { status: 'invalid', reason: hasVisibleSiteError ? 'Visible site error message shown' : 'Marked invalid by the site', hasValue: checked };
     }
     if (checked) {
       return { status: 'valid', reason: 'Checked', hasValue: true };
@@ -45,8 +47,7 @@ export function evaluateFieldStatus(
     return { status: 'unknown', reason: 'Optional checkbox unchecked', hasValue: false };
   }
 
-  const ariaInvalid = el.getAttribute('aria-invalid');
-  if (ariaInvalid === 'true' || hasVisibleSiteError) {
+  if (siteInvalid || hasVisibleSiteError) {
     const nonEmpty =
       el instanceof HTMLSelectElement
         ? el.selectedIndex >= 0 && (el.options[el.selectedIndex]?.value.trim() ?? '') !== ''

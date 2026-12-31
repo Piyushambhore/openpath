@@ -7,9 +7,8 @@ import {
 } from '@openpath/core/checkpoint';
 import { buildLocalizedGuidance } from '@openpath/core/guidance';
 import { GLOSSARY_ENTRIES, UI_STRINGS, matchGlossaryForText } from '@openpath/core/i18n';
-import { OPENPATH_MESSAGE_NAMESPACE, validateContentEvent } from '@openpath/core/messages';
+import { GuideSession, type GuideError } from '@openpath/extension/guideSession';
 import {
-  validateOpenPathSnapshot,
   type CheckpointRecord,
   type CheckpointSettings,
   type FieldStatus,
@@ -17,14 +16,7 @@ import {
   type SafeFieldDescriptor,
   type SupportedLocale,
 } from '@openpath/core/schema';
-import {
-  isSpeechSupported,
-  pauseSpeech,
-  restartSpeech,
-  resumeSpeech,
-  speakSafeText,
-  stopSpeech,
-} from '@openpath/core/speech';
+type Speech = typeof import('@openpath/core/speech');
 import {
   deleteCheckpoint,
   loadCheckpoint,
@@ -50,11 +42,37 @@ type PanelState =
   | 'idle'
   | 'loading'
   | 'ready'
-  | 'stale-tab'
-  | 'permission-needed'
-  | 'unsupported-page'
-  | 'worker-restarted'
-  | 'error';
+  | GuideError;
+
+const GUIDE_COPY = {
+  en: {
+    title: 'One field at a time', body: 'See what each field needs and find it on the page. You stay in control of every answer.',
+    accessTitle: 'No access to this tab',
+    access: 'On a web form, click OpenPath in the toolbar for this tab and try again. Browser pages are unavailable.',
+    injection: 'This page blocked OpenPath. Try a regular web form outside the browser store or PDF viewer.',
+    connection: 'The page did not respond. Reload the form, then open OpenPath again.',
+    'invalid-data': 'This form is too large or could not be checked safely. Review it directly on the website.',
+    moved: 'This field changed. Scan again to find it.', pause: 'Pause', resume: 'Resume', restart: 'Read again',
+  },
+  hi: {
+    title: 'एक बार में एक फ़ील्ड', body: 'जानें कि क्या भरना है और वह पेज पर कहाँ है। हर जवाब आप खुद भरते हैं।',
+    accessTitle: 'इस टैब की अनुमति नहीं है',
+    access: 'वेब फ़ॉर्म वाले टैब में टूलबार पर OpenPath दबाएँ और फिर कोशिश करें। ब्राउज़र के अपने पेज उपलब्ध नहीं हैं।',
+    injection: 'यहाँ OpenPath नहीं चल सकता। स्टोर या PDF के बजाय कोई वेब फ़ॉर्म खोलें।',
+    connection: 'पेज से जवाब नहीं मिला। फ़ॉर्म फिर से लोड करके OpenPath खोलें।',
+    'invalid-data': 'इस फ़ॉर्म की सुरक्षित जाँच नहीं हो सकी। इसे वेबसाइट पर जाँचें।',
+    moved: 'फ़ील्ड बदल गई है। फिर स्कैन करें।', pause: 'रोकें', resume: 'जारी रखें', restart: 'फिर पढ़ें',
+  },
+  mr: {
+    title: 'एका वेळी एक रकाना', body: 'काय भरायचे आणि तो रकाना पानावर कुठे आहे ते पाहा. प्रत्येक उत्तर तुम्ही स्वतः भरता.',
+    accessTitle: 'या टॅबचा प्रवेश नाही',
+    access: 'वेब फॉर्मच्या टॅबमध्ये टूलबारवरील OpenPath दाबा आणि पुन्हा प्रयत्न करा. ब्राउझरच्या स्वतःच्या पानांवर ही सुविधा उपलब्ध नाही.',
+    injection: 'या पानावर OpenPath वापरता येत नाही. स्टोअर किंवा PDF ऐवजी वेब फॉर्म उघडा.',
+    connection: 'पानाकडून प्रतिसाद मिळाला नाही. फॉर्म पुन्हा लोड करून OpenPath उघडा.',
+    'invalid-data': 'हा फॉर्म सुरक्षितपणे तपासता आला नाही. वेबसाइटवर स्वतः तपासा.',
+    moved: 'रकाना बदलला आहे. पुन्हा स्कॅन करा.', pause: 'थांबा', resume: 'पुढे वाचा', restart: 'पुन्हा वाचा',
+  },
+};
 
 function cleanFieldTitle(label: string): string {
   return label.replace(/\s*\*+\s*$/, '').trim() || label;
@@ -84,7 +102,6 @@ export function App() {
 
   const [panelState, setPanelState] = useState<PanelState>('idle');
   const [snapshot, setSnapshot] = useState<OpenPathSnapshot | null>(null);
-  const [boundTabId, setBoundTabId] = useState<number | null>(null);
   const [currentFieldId, setCurrentFieldId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
@@ -102,17 +119,24 @@ export function App() {
   const [reconciliation, setReconciliation] = useState<ReconciledCheckpoint | null>(null);
   const [checkpointNotice, setCheckpointNotice] = useState<string | null>(null);
 
-  const boundTabIdRef = useRef<number | null>(null);
+  const session = useRef<GuideSession | null>(null);
+  const activeLocale = useRef(locale);
+  activeLocale.current = locale;
   const snapshotRef = useRef<OpenPathSnapshot | null>(null);
-  boundTabIdRef.current = boundTabId;
-  snapshotRef.current = snapshot;
-
-  const speechAvailable = isSpeechSupported();
+  const speech = useRef<Speech | null>(null);
+  const speechGeneration = useRef(0);
+  const stopSpeech = useCallback(() => {
+    speechGeneration.current++;
+    speech.current?.stopSpeech();
+  }, []);
+  const speechAvailable = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
   const t = UI_STRINGS[locale];
 
+  const copy = GUIDE_COPY[locale];
+  useEffect(() => { document.documentElement.lang = locale; }, [locale]);
+
   const announce = useCallback((text: string) => {
-    setAnnouncement('');
-    requestAnimationFrame(() => setAnnouncement(text));
+    setAnnouncement(text);
   }, []);
 
   const clearStaleState = useCallback(
@@ -120,7 +144,12 @@ export function App() {
       stopSpeech();
       setIsSpeaking(false);
       setSnapshot(null);
-      setBoundTabId(null);
+      snapshotRef.current = null;
+      setFieldQuery("");
+      setGlossaryQuery("");
+      setFieldFilter("all");
+      setSpeechNotice(null);
+      setCheckpointNotice(null);
       setCurrentFieldId(null);
       setHasHighlight(false);
       setSavedCheckpoint(null);
@@ -130,72 +159,21 @@ export function App() {
       setView('guide');
       announce(message);
     },
-    [announce]
+    [announce, stopSpeech]
   );
 
-  useEffect(() => () => stopSpeech(), []);
+  useEffect(() => () => {
+    session.current?.close();
+    stopSpeech();
+  }, []);
 
   useEffect(() => {
     void loadLocalePreference().then(setLocale);
     void loadCheckpointSettings().then(setCheckpointSettings);
   }, []);
 
-  // Listen to active-tab/navigation changes & live snapshot updates.
   useEffect(() => {
-    if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) return;
-    const listener = (message: unknown) => {
-      const event = validateContentEvent(message);
-      if (!event) return;
-
-      if (event.type === 'ACTIVE_TAB_CHANGED') {
-        if (event.reason === 'worker-restarted') {
-          if (snapshotRef.current) {
-            clearStaleState('worker-restarted', UI_STRINGS[locale].workerRestartedTitle);
-          }
-          return;
-        }
-        if (snapshotRef.current) {
-          clearStaleState('stale-tab', UI_STRINGS[locale].staleTabTitle);
-        }
-        return;
-      }
-
-      if (event.type === 'SNAPSHOT_UPDATED') {
-        const currentTab = boundTabIdRef.current;
-        const currentSnap = snapshotRef.current;
-        if (currentTab !== null && event.tabId !== undefined && event.tabId !== currentTab) {
-          return;
-        }
-        if (
-          currentSnap?.page.documentToken &&
-          event.documentToken &&
-          currentSnap.page.documentToken !== event.documentToken
-        ) {
-          return;
-        }
-        if (currentSnap && currentSnap.page.origin !== event.snapshot.page.origin) {
-          clearStaleState('stale-tab', UI_STRINGS[locale].staleTabTitle);
-          return;
-        }
-        setSnapshot(event.snapshot);
-        if (event.tabId !== undefined) setBoundTabId(event.tabId);
-        setPanelState('ready');
-        setErrorMsg(null);
-        // Keep user on current field if it still exists, otherwise pick next actionable field.
-        setCurrentFieldId((prev) => {
-          if (prev && event.snapshot.fields.some((f) => f.fieldId === prev)) {
-            return prev;
-          }
-          return event.snapshot.taskGraph.nextRequiredFieldId ?? event.snapshot.fields[0]?.fieldId ?? null;
-        });
-      }
-    };
-    chrome.runtime.onMessage.addListener(listener);
-    return () => chrome.runtime.onMessage.removeListener(listener);
-  }, [clearStaleState, locale]);
-
-  useEffect(() => {
-    if (!snapshot) {
+    if (!snapshot || !checkpointSettings.optInEnabled) {
       setSavedCheckpoint(null);
       setReconciliation(null);
       return;
@@ -209,7 +187,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [snapshot]);
+  }, [snapshot, checkpointSettings.optInEnabled]);
 
   const handleLocaleChange = (next: SupportedLocale) => {
     stopSpeech();
@@ -220,112 +198,54 @@ export function App() {
     announce(`${UI_STRINGS[next].languageLabel}: ${next.toUpperCase()}`);
   };
 
-  const handleScan = useCallback(async () => {
-    stopSpeech();
-    setIsSpeaking(false);
-    setSpeechNotice(null);
-    setPanelState('loading');
-    setErrorMsg(null);
-    setCheckpointNotice(null);
-    setView('guide');
-    try {
-      const response = (await chrome.runtime.sendMessage({
-        namespace: OPENPATH_MESSAGE_NAMESPACE,
-        type: 'REQUEST_SCAN',
-      })) as
-        | { ok?: boolean; errorCode?: string; error?: string; tabId?: number; snapshot?: unknown }
-        | undefined;
-
-      if (!response?.ok) {
-        setSnapshot(null);
-        setBoundTabId(null);
-        setCurrentFieldId(null);
-        setHasHighlight(false);
-        if (response?.errorCode === 'permission-needed') {
-          setPanelState('permission-needed');
-          announce(t.permissionNeededTitle);
-        } else if (response?.errorCode === 'unsupported-page') {
-          setPanelState('unsupported-page');
-          announce(t.unsupportedPageNotice);
-        } else {
-          setPanelState('error');
-          setErrorMsg(response?.error || 'Could not look at this page.');
-          announce(response?.error || 'Scan failed');
+  const handleScan = () => {
+    if (panelState === 'loading') return;
+    session.current?.close();
+    clearStaleState('loading', t.scanning);
+    const guide = new GuideSession({
+      snapshot(next) {
+        const previous = snapshotRef.current;
+        snapshotRef.current = next;
+        setSnapshot(next);
+        setPanelState('ready');
+        setErrorMsg(null);
+        setCurrentFieldId(id => {
+          if (id && next.fields.some(field => field.fieldId === id)) return id;
+          return next.taskGraph.nextRequiredFieldId ?? next.fields[0]?.fieldId ?? null;
+        });
+        const counts = next.taskGraph.counts;
+        const strings = UI_STRINGS[activeLocale.current];
+        if (!previous || counts.completedRequired !== previous.taskGraph.counts.completedRequired ||
+            counts.requiredFields !== previous.taskGraph.counts.requiredFields) {
+          announce(counts.requiredFields ? strings.progressOfRequired(counts.completedRequired, counts.requiredFields)
+            : next.fields.length ? strings.progressOptionalOnly(next.fields.length) : strings.noFieldsFound);
         }
-        return;
-      }
+      },
+      error(reason) {
+        clearStaleState(reason, '');
+      },
+      highlight(shown, failed) {
+        setHasHighlight(shown);
+        setErrorMsg(failed ? GUIDE_COPY[activeLocale.current].moved : null);
+      },
+    });
+    session.current = guide;
+    void guide.start();
+  };
 
-      const validated = validateOpenPathSnapshot(response.snapshot);
-      if (!validated) {
-        setPanelState('error');
-        setErrorMsg('This page returned unexpected data and was skipped safely.');
-        announce('Snapshot rejected safely');
-        return;
-      }
-
-      setSnapshot(validated);
-      setBoundTabId(typeof response.tabId === 'number' ? response.tabId : null);
-      setCurrentFieldId(validated.taskGraph.nextRequiredFieldId ?? validated.fields[0]?.fieldId ?? null);
-      setPanelState('ready');
-      announce(
-        t.progressOfRequired(
-          validated.taskGraph.counts.completedRequired,
-          validated.taskGraph.counts.requiredFields
-        )
-      );
-    } catch {
-      setPanelState('worker-restarted');
-      setErrorMsg(null);
-      announce(t.workerRestartedTitle);
-    }
-  }, [announce, t]);
-
-  const handleHighlight = useCallback(
-    async (field: SafeFieldDescriptor) => {
-      if (!snapshot) return;
-      try {
-        const res = (await chrome.runtime.sendMessage({
-          namespace: OPENPATH_MESSAGE_NAMESPACE,
-          type: 'REQUEST_HIGHLIGHT',
-          runtimeKey: field.runtimeKey,
-          expectedOrigin: snapshot.page.origin,
-          expectedTabId: boundTabId ?? undefined,
-          expectedDocumentToken: snapshot.page.documentToken,
-        })) as { ok?: boolean; errorCode?: string; error?: string } | undefined;
-        if (res?.ok) {
-          setHasHighlight(true);
-          announce(`Focused: ${cleanFieldTitle(field.label)}`);
-        } else if (res?.errorCode === 'tab-changed' || res?.errorCode === 'origin-mismatch') {
-          clearStaleState('stale-tab', t.staleTabTitle);
-        } else {
-          setErrorMsg(res?.error || 'That field moved. Tap Scan again.');
-        }
-      } catch {
-        setErrorMsg('Could not point to that field. Tap Scan again.');
-      }
-    },
-    [announce, boundTabId, clearStaleState, snapshot, t.staleTabTitle]
-  );
-
-  const handleClearHighlight = useCallback(async () => {
-    try {
-      await chrome.runtime.sendMessage({
-        namespace: OPENPATH_MESSAGE_NAMESPACE,
-        type: 'REQUEST_CLEAR_HIGHLIGHT',
-        expectedOrigin: snapshot?.page.origin,
-        expectedTabId: boundTabId ?? undefined,
-      });
-      setHasHighlight(false);
-    } catch {
-      // ignore benign close errors
-    }
-  }, [boundTabId, snapshot]);
+  const handleHighlight = (field: SafeFieldDescriptor) => session.current?.highlight(field.runtimeKey);
+  const handleClearHighlight = () => session.current?.highlight();
 
   const handleReadAloud = useCallback(
-    (text: string) => {
+    async (text: string) => {
+      const generation = ++speechGeneration.current;
+      const engine = await import('@openpath/core/speech').catch(() => null);
+      if (generation !== speechGeneration.current) return;
+      if (!engine) return setSpeechNotice(t.speechUnsupported);
+      speech.current = engine;
       setSpeechNotice(null);
       setIsPaused(false);
-      const res = speakSafeText(text, locale, {
+      const res = engine.speakSafeText(text, locale, {
         rate: speechRate,
         onEnd: () => {
           setIsSpeaking(false);
@@ -354,22 +274,22 @@ export function App() {
 
   const handleTogglePause = useCallback(() => {
     if (isPaused) {
-      if (resumeSpeech()) setIsPaused(false);
-    } else if (pauseSpeech()) {
+      if (speech.current?.resumeSpeech()) setIsPaused(false);
+    } else if (speech.current?.pauseSpeech()) {
       setIsPaused(true);
     }
   }, [isPaused]);
 
   const handleRestartSpeech = useCallback(() => {
     setIsPaused(false);
-    const res = restartSpeech({
+    const res = speech.current?.restartSpeech({
       rate: speechRate,
       onEnd: () => {
         setIsSpeaking(false);
         setIsPaused(false);
       },
     });
-    if (res.started) setIsSpeaking(true);
+    if (res?.started) setIsSpeaking(true);
   }, [speechRate]);
 
   const handleToggleCheckpointOptIn = async (checked: boolean) => {
@@ -417,12 +337,20 @@ export function App() {
   const currentField = currentIndex >= 0 ? fields[currentIndex] ?? null : null;
 
   const allVisibleRequiredComplete =
-    snapshot !== null &&
+    snapshot !== null && !snapshot.page.sessionExpiredDetected &&
     snapshot.taskGraph.counts.requiredFields > 0 &&
     snapshot.taskGraph.counts.completedRequired === snapshot.taskGraph.counts.requiredFields &&
     (snapshot.taskGraph.counts.invalidRequiredFields ?? 0) === 0 &&
     (snapshot.taskGraph.counts.unknownRequiredFields ?? 0) === 0 &&
     snapshot.taskGraph.counts.invalidFields === 0;
+
+  useEffect(() => {
+    if (allVisibleRequiredComplete && view === 'guide') {
+      void session.current?.highlight();
+      stopSpeech();
+      setIsSpeaking(false);
+    }
+  }, [allVisibleRequiredComplete, view, stopSpeech]);
 
   const hasSkippedOrUnsupported =
     snapshot !== null &&
@@ -436,21 +364,22 @@ export function App() {
   const activeAdapter = snapshot ? resolveSiteAdapter(snapshot.page.origin) : null;
 
   const filteredFields = useMemo(() => {
+    if (view !== 'all-fields') return [];
     const q = fieldQuery.trim().toLowerCase();
     return fields.filter((f) => {
       if (fieldFilter !== 'all' && f.status !== fieldFilter) return false;
       if (!q) return true;
       return `${f.label} ${f.section} ${f.kind} ${f.statusReason}`.toLowerCase().includes(q);
     });
-  }, [fields, fieldFilter, fieldQuery]);
+  }, [fields, fieldFilter, fieldQuery, view]);
 
   const relevantGlossary = useMemo(() => {
-    if (!snapshot) return [];
+    if (!snapshot || view !== 'glossary') return [];
     const corpus = snapshot.fields
       .map((f) => `${f.label} ${f.section} ${f.evidence.map((e) => e.text).join(' ')}`)
       .join(' ');
     return matchGlossaryForText(corpus);
-  }, [snapshot]);
+  }, [snapshot, view]);
 
   const searchedGlossary = useMemo(() => {
     const q = glossaryQuery.trim().toLowerCase();
@@ -474,7 +403,9 @@ export function App() {
 
   const goBack = () => {
     if (currentIndex > 0) {
+      handleStopSpeech();
       const target = fields[currentIndex - 1]!;
+      void handleClearHighlight();
       setCurrentFieldId(target.fieldId);
       announce(cleanFieldTitle(target.label));
     }
@@ -482,7 +413,9 @@ export function App() {
 
   const goNext = () => {
     if (currentIndex >= 0 && currentIndex < fields.length - 1) {
+      handleStopSpeech();
       const target = fields[currentIndex + 1]!;
+      void handleClearHighlight();
       setCurrentFieldId(target.fieldId);
       announce(cleanFieldTitle(target.label));
     }
@@ -491,9 +424,7 @@ export function App() {
   const renderHeader = () => (
     <header className="topbar">
       <div className="brand">
-        <span className="brand-mark" aria-hidden="true">
-          OP
-        </span>
+        <img width="30" height="30" src="/icon/48.png" alt="" />
         <h1 className="brand-name">{t.appName}</h1>
       </div>
       <div className="topbar-controls">
@@ -542,8 +473,8 @@ export function App() {
       )}
       {panelState === 'permission-needed' && (
         <div className="banner banner-warn" role="alert">
-          <strong>{t.permissionNeededTitle}</strong>
-          {t.permissionNeededBody}
+          <strong>{copy.accessTitle}</strong>
+          {copy.access}
         </div>
       )}
       {panelState === 'unsupported-page' && (
@@ -551,10 +482,9 @@ export function App() {
           {t.unsupportedPageNotice}
         </div>
       )}
-      {panelState === 'worker-restarted' && (
+      {(panelState === 'injection' || panelState === 'connection' || panelState === 'invalid-data') && (
         <div className="banner banner-warn" role="status">
-          <strong>{t.workerRestartedTitle}</strong>
-          {t.workerRestartedBody}
+          {copy[panelState]}
         </div>
       )}
       {snapshot?.page.sessionExpiredDetected && (
@@ -640,7 +570,7 @@ export function App() {
                 placeholder={t.fieldSearchPlaceholder}
                 aria-label={t.fieldSearchPlaceholder}
               />
-              <div className="filter-row" role="group" aria-label="Filter fields">
+              <div className="filter-row" role="group" aria-label={t.menu.allFields}>
                 {(['all', 'missing', 'invalid', 'unknown'] as const).map((filter) => (
                   <button
                     key={filter}
@@ -906,10 +836,14 @@ export function App() {
           renderSecondaryView()
         ) : !snapshot ? (
           <section className="start-card">
-            <span className="start-logo" aria-hidden="true">
-              OP
-            </span>
-            <p className="start-sentence">{t.startSentence}</p>
+            <svg className="guide-symbol" viewBox="0 0 108 68" fill="none" aria-hidden="true">
+              <rect x="17" y="4" width="74" height="60" rx="10" fill="white" stroke="currentColor" strokeWidth="2.5" />
+              <path d="M32 18h26M32 50h44" stroke="#90b8b4" strokeWidth="4" strokeLinecap="round"/>
+              <rect x="26" y="26" width="56" height="15" rx="4" fill="#dff6f0" stroke="currentColor" strokeWidth="2"/>
+              <path d="M67 32l7 26 5-9 10-4z" fill="#ffca61" stroke="#123f44" strokeWidth="2.3" strokeLinejoin="round"/>
+            </svg>
+            <h2>{copy.title}</h2>
+            <p className="start-sentence">{copy.body}</p>
             <button
               type="button"
               className="btn-primary"
@@ -918,11 +852,11 @@ export function App() {
             >
               {panelState === 'loading' ? t.scanning : t.startGuiding}
             </button>
-            <span className="start-privacy">{t.privacyBadge}</span>
+            <span className="start-privacy">{t.privacyBadge} · {t.allDoneNote}</span>
           </section>
         ) : (
           <>
-            <div className="progress-wrap">
+            {fields.length > 0 && <div className="progress-wrap">
               <div className="progress-row">
                 <span>
                   {snapshot.taskGraph.counts.requiredFields > 0
@@ -951,7 +885,7 @@ export function App() {
                   <div className="progress-fill" style={{ width: `${progressPct}%` }} />
                 </div>
               )}
-            </div>
+            </div>}
 
             {activeAdapter && (
               <div className="banner banner-ok" role="note">
@@ -974,12 +908,10 @@ export function App() {
                   </p>
                 )}
                 <div className="done-actions">
-                  <button type="button" className="btn-secondary" onClick={() => setView('all-fields')}>
+                  <button type="button" className="btn-primary" onClick={() => setView('all-fields')}>
                     {t.reviewAllFields}
                   </button>
-                  <button type="button" className="btn-secondary" onClick={() => void handleScan()}>
-                    {t.rescanPage}
-                  </button>
+
                 </div>
               </section>
             ) : !currentField ? (
@@ -1006,8 +938,10 @@ export function App() {
                     </span>
                   </div>
 
+                  {currentField.section && currentField.section !== 'Form fields' && currentField.section !== currentField.label &&
+                    <p className="section-name">{currentField.section}</p>}
                   <h2 className="field-heading">{cleanFieldTitle(currentField.label)}</h2>
-                  <p className="field-sentence">{guidance.sentence}</p>
+                  <p id="field-instruction" className="field-sentence">{guidance.sentence}</p>
 
                   {guidance.exampleNote && (
                     <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
@@ -1037,6 +971,7 @@ export function App() {
                     type="button"
                     className="btn-primary"
                     onClick={() => void handleHighlight(currentField)}
+                    aria-describedby="field-instruction"
                   >
                     {t.showMeWhere}
                   </button>
@@ -1048,15 +983,15 @@ export function App() {
                       onClick={goBack}
                       disabled={currentIndex <= 0}
                     >
-                      ‹ {t.backStep}
+                      ← {t.backStep}
                     </button>
 
                     {isSpeaking ? (
                       <div className="topbar-controls">
                         <button type="button" className="btn-ghost" onClick={handleTogglePause}>
-                          {isPaused ? 'Resume' : 'Pause'}
+                          {isPaused ? copy.resume : copy.pause}
                         </button>
-                        <button type="button" className="btn-ghost" onClick={handleRestartSpeech} aria-label="Restart read aloud" title="Restart">
+                        <button type="button" className="btn-ghost" onClick={handleRestartSpeech} aria-label={copy.restart} title={copy.restart}>
                           ↺
                         </button>
                         <button type="button" className="btn-ghost" onClick={handleStopSpeech}>
@@ -1080,10 +1015,9 @@ export function App() {
                     <button
                       type="button"
                       className="btn-ghost"
-                      onClick={goNext}
-                      disabled={currentIndex >= fields.length - 1}
+                      onClick={currentIndex >= fields.length - 1 ? () => setView('all-fields') : goNext}
                     >
-                      {t.nextStep} ›
+                      {currentIndex >= fields.length - 1 ? t.reviewAllFields : t.nextStep + ' →'}
                     </button>
                   </div>
 

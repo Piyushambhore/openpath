@@ -25,9 +25,9 @@
       <section class="hero">
         <span class="pill">MIT Open Source · Offline · No Tracking</span>
         <h1>Complete complex web forms one calm step at a time.</h1>
-        <p>OpenPath works alongside government portals, admissions forms, bookings, and clinic intake pages. It runs locally in your browser only when you click it — never sends data anywhere, never reads passwords or payment details, and never submits forms for you.</p>
+        <p>OpenPath guides you through common web forms one field at a time. It runs locally, skips recognized private fields and leaves every submission to you.</p>
         <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/Piyushambhore/openpath/releases">Download v0.2.0 pilot release</a>
+          <a class="btn btn-primary" href="https://github.com/Piyushambhore/openpath#readme">View source and build instructions</a>
           <a class="btn btn-secondary" href="./privacy.html">Read Privacy Policy</a>
         </div>
       </section>
@@ -39,7 +39,7 @@
         </article>
         <article class="card">
           <h2>Private by design</h2>
-          <p>Zero servers, zero analytics, zero API keys. Password, OTP, payment, banking, identity, medical-record, and file-upload fields are skipped without reading values.</p>
+          <p>Zero servers, zero analytics, zero API keys. OpenPath skips recognized private fields, including passwords, OTPs and file uploads.</p>
         </article>
         <article class="card">
           <h2>Built for accessibility</h2>
@@ -48,11 +48,10 @@
       </section>
 
       <section id="install" class="card">
-        <h2>Install the pilot build (Chrome / Edge / Firefox)</h2>
-        <p>OpenPath v0.2.0 is a <strong>local pilot prerelease</strong> while manual store-review checks are completed. It is not yet listed on browser extension stores.</p>
+        <h2>Try OpenPath 0.2.3 in Chrome or Edge</h2>
+        <p>This is a developer build. Firefox runtime behavior remains unverified.</p>
         <ol>
-          <li>Download <code>openpath-0.2.0-chrome-edge-mv3.zip</code> (or <code>openpath-0.2.0-firefox-mv2.zip</code>) and <code>SHA256SUMS-0.2.0.txt</code> from <a href="https://github.com/Piyushambhore/openpath/releases">GitHub Releases</a>.</li>
-          <li>Verify the SHA-256 checksum, then unzip the archive to a folder containing <code>manifest.json</code>.</li>
+          <li>Follow the <a href="https://github.com/Piyushambhore/openpath#readme">build instructions</a> to generate <code>.output/chrome-mv3</code>.</li>
           <li>Open <code>chrome://extensions</code> or <code>edge://extensions</code> in a separate test profile, enable <strong>Developer mode</strong>, and click <strong>Load unpacked</strong>.</li>
           <li>Open a form page, click the <strong>OpenPath</strong> toolbar icon, and tap <strong>Start guiding me</strong>.</li>
         </ol>
