@@ -9,14 +9,16 @@ import type {
 interface MutableStepGroup {
   readonly key: string;
   readonly title: string;
+  readonly formIndex: number;
   readonly isRepeatedGroup: boolean;
   readonly fields: SafeFieldDescriptor[];
 }
 
 /**
  * Builds a conservative, deterministic task graph from extracted safe field metadata.
- * Preserves DOM visual ordering, groups by visible section or repeated group,
- * links explicit dependencies, and surfaces next required / first invalid field.
+ * Preserves DOM visual ordering, groups by form/section/repeated group,
+ * links explicit dependencies, distinguishes blocking vs optional counts,
+ * and surfaces next required / first invalid field.
  */
 export function buildTaskGraph(fields: readonly SafeFieldDescriptor[]): TaskGraph {
   const ordered = [...fields].sort((a, b) => a.order - b.order);
@@ -39,6 +41,7 @@ export function buildTaskGraph(fields: readonly SafeFieldDescriptor[]): TaskGrap
       group = {
         key: stepKey,
         title: displayTitle,
+        formIndex: field.formIndex,
         isRepeatedGroup: isRepeated,
         fields: [],
       };
@@ -69,7 +72,12 @@ export function buildTaskGraph(fields: readonly SafeFieldDescriptor[]): TaskGrap
       if (f.ruleSource === 'inferred') hasInferred = true;
 
       for (const ev of f.evidence) {
-        if (ev.source === 'fieldset-legend' || ev.source === 'aria-describedby' || ev.source === 'inline-hint') {
+        if (
+          ev.source === 'fieldset-legend' ||
+          ev.source === 'aria-describedby' ||
+          ev.source === 'aria-errormessage' ||
+          ev.source === 'inline-hint'
+        ) {
           if (evidenceSet.size < 3 && ev.text.trim()) {
             evidenceSet.add(ev.text);
           }
@@ -81,12 +89,14 @@ export function buildTaskGraph(fields: readonly SafeFieldDescriptor[]): TaskGrap
       stepId: `step-${idx + 1}`,
       title: group.title,
       order: idx,
+      formIndex: group.formIndex,
       fieldIds: group.fields.map((f) => f.fieldId),
       requiredCount,
       completedRequiredCount,
       missingRequiredCount,
       invalidCount,
       unknownCount,
+      blockingCount: missingRequiredCount + invalidCount,
       isRepeatedGroup: group.isRepeatedGroup,
       ruleSource: hasInferred ? 'inferred' : 'site-provided',
       evidenceSummary: Array.from(evidenceSet),
@@ -128,9 +138,6 @@ export function buildTaskGraph(fields: readonly SafeFieldDescriptor[]): TaskGrap
       if (firstInvalidFieldId === null) {
         firstInvalidFieldId = field.fieldId;
       }
-      if (field.constraints.required && nextRequiredFieldId === null) {
-        nextRequiredFieldId = field.fieldId;
-      }
     }
     if (field.status === 'unknown') unknownFields += 1;
 
@@ -145,7 +152,6 @@ export function buildTaskGraph(fields: readonly SafeFieldDescriptor[]): TaskGrap
     }
   }
 
-  // Prioritize fixing an invalid required field only if no earlier missing required field exists.
   const counts: TaskGraphCounts = {
     totalFields: ordered.length,
     requiredFields,
@@ -153,6 +159,7 @@ export function buildTaskGraph(fields: readonly SafeFieldDescriptor[]): TaskGrap
     completedRequired,
     missingRequired,
     invalidFields,
+    blockingFields: missingRequired + invalidFields,
     unknownFields,
     validFields,
   };
@@ -160,7 +167,8 @@ export function buildTaskGraph(fields: readonly SafeFieldDescriptor[]): TaskGrap
   return {
     steps,
     counts,
-    nextRequiredFieldId: nextRequiredFieldId ?? firstInvalidFieldId,
+    // Prioritize invalid field first (fix broken input before moving on) or earliest missing required field.
+    nextRequiredFieldId: firstInvalidFieldId ?? nextRequiredFieldId,
     firstInvalidFieldId,
     orderedFieldIds: ordered.map((f) => f.fieldId),
     dependencyEdges,

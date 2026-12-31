@@ -6,9 +6,13 @@ import {
   sanitizeIdentifier,
   sanitizeOrigin,
   sanitizePageTitle,
-  sanitizeUntrustedText,
+  sanitizeUntrustedTextWithMeta,
 } from './privacy';
 import {
+  MAX_DEPS_PER_FIELD,
+  MAX_EVIDENCE_PER_FIELD,
+  MAX_SNAPSHOT_FIELDS,
+  MAX_UNCERTAINTY_PER_FIELD,
   OPENPATH_SCHEMA_VERSION,
   type FieldConstraints,
   type FieldEvidence,
@@ -19,11 +23,11 @@ import {
   type RuleSource,
   type SafeFieldDescriptor,
   type SensitiveCategory,
+  type UnsupportedWidgetSummary,
 } from './schema';
 import { buildTaskGraph } from './taskGraph';
 import { deriveFormatHint, evaluateFieldStatus } from './validation';
 
-const MAX_FIELDS = 300;
 const CONTROL_SELECTOR = 'input, select, textarea';
 
 const SESSION_EXPIRED_PATTERNS: readonly RegExp[] = [
@@ -51,6 +55,8 @@ export interface ScanOptions {
   readonly stampRuntimeKeys?: boolean;
   /** Override origin for tests running in jsdom with about:blank. */
   readonly originOverride?: string;
+  /** Ephemeral per-document token attached to snapshot for stale-update protection. */
+  readonly documentToken?: string;
 }
 
 type FormControl = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
@@ -141,7 +147,12 @@ function isButtonLikeInput(el: FormControl): boolean {
   return type === 'submit' || type === 'button' || type === 'reset' || type === 'image';
 }
 
-function getTextFromIdList(doc: Document, idList: string | null): string {
+function getTextFromIdList(
+  doc: Document,
+  idList: string | null,
+  onRedacted: (n: number) => void,
+  maxLength = 240
+): string {
   if (!idList) return '';
   const parts: string[] = [];
   for (const rawId of idList.split(/\s+/)) {
@@ -149,14 +160,17 @@ function getTextFromIdList(doc: Document, idList: string | null): string {
     if (!id) continue;
     const node = doc.getElementById(id);
     if (node) {
-      const text = sanitizeUntrustedText(node.textContent);
-      if (text) parts.push(text);
+      const res = sanitizeUntrustedTextWithMeta(node.textContent, maxLength);
+      onRedacted(res.redactedCount);
+      if (res.text) parts.push(res.text);
     }
   }
-  return sanitizeUntrustedText(parts.join(' '));
+  const combined = sanitizeUntrustedTextWithMeta(parts.join(' '), maxLength);
+  onRedacted(combined.redactedCount);
+  return combined.text;
 }
 
-function findExplicitLabels(doc: Document, el: FormControl): string[] {
+function findExplicitLabels(doc: Document, el: FormControl, onRedacted: (n: number) => void): string[] {
   const results: string[] = [];
   const rawId = el.getAttribute('id');
   if (rawId) {
@@ -166,53 +180,88 @@ function findExplicitLabels(doc: Document, el: FormControl): string[] {
         : rawId.replace(/["\\]/g, '\\$&');
     const labels = doc.querySelectorAll(`label[for="${escaped}"]`);
     labels.forEach((lbl) => {
-      const text = sanitizeUntrustedText(lbl.textContent);
-      if (text) results.push(text);
+      const res = sanitizeUntrustedTextWithMeta(lbl.textContent, 160);
+      onRedacted(res.redactedCount);
+      if (res.text) results.push(res.text);
     });
   }
   const wrappingLabel = el.closest('label');
   if (wrappingLabel) {
-    // Clone label text without embedded select option lists to avoid bloated names.
     const clone = wrappingLabel.cloneNode(true) as HTMLElement;
     clone.querySelectorAll('select, textarea, input, script, style').forEach((n) => n.remove());
-    const text = sanitizeUntrustedText(clone.textContent);
-    if (text && !results.includes(text)) {
-      results.push(text);
+    const res = sanitizeUntrustedTextWithMeta(clone.textContent, 160);
+    onRedacted(res.redactedCount);
+    if (res.text && !results.includes(res.text)) {
+      results.push(res.text);
     }
   }
   return results;
 }
 
-function findFieldsetLegend(el: Element): string {
+function findFieldsetLegend(el: Element, onRedacted: (n: number) => void): string {
   const fs = el.closest('fieldset');
   if (!fs) return '';
   const legend = fs.querySelector(':scope > legend');
-  return legend ? sanitizeUntrustedText(legend.textContent, 120) : '';
+  if (!legend) return '';
+  const res = sanitizeUntrustedTextWithMeta(legend.textContent, 120);
+  onRedacted(res.redactedCount);
+  return res.text;
 }
 
-function findNearestSectionHeading(el: Element): string {
+function findNearestSectionHeading(el: Element, onRedacted: (n: number) => void): string {
   const container = el.closest('section, fieldset, [role="group"], [role="region"], form');
   if (container) {
     const legend = container.querySelector(':scope > legend');
     if (legend) {
-      const txt = sanitizeUntrustedText(legend.textContent, 120);
-      if (txt) return txt;
+      const res = sanitizeUntrustedTextWithMeta(legend.textContent, 120);
+      onRedacted(res.redactedCount);
+      if (res.text) return res.text;
     }
     const heading = container.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > [role="heading"]');
     if (heading) {
-      const txt = sanitizeUntrustedText(heading.textContent, 120);
-      if (txt) return txt;
+      const res = sanitizeUntrustedTextWithMeta(heading.textContent, 120);
+      onRedacted(res.redactedCount);
+      if (res.text) return res.text;
     }
   }
   return 'Form fields';
 }
 
-function findInlineHint(el: Element): string {
+function findInlineHint(el: Element, onRedacted: (n: number) => void): string {
   const parent = el.closest('.field, .form-group, .form-row, .input-group, div, p');
   if (!parent) return '';
-  const hintNode = parent.querySelector('.hint, .help, .help-text, .field-hint, .error, [data-hint], small');
+  const hintNode = parent.querySelector('.hint, .help, .help-text, .field-hint, [data-hint], small');
   if (hintNode && !hintNode.contains(el)) {
-    return sanitizeUntrustedText(hintNode.textContent, 200);
+    const res = sanitizeUntrustedTextWithMeta(hintNode.textContent, 200);
+    onRedacted(res.redactedCount);
+    return res.text;
+  }
+  return '';
+}
+
+function findVisibleSiteError(doc: Document, el: FormControl, onRedacted: (n: number) => void): string {
+  // 1) Explicit aria-errormessage (only meaningful when aria-invalid="true" or visible).
+  const errId = el.getAttribute('aria-errormessage');
+  if (errId) {
+    const errNode = doc.getElementById(errId.trim());
+    if (errNode && !isHiddenOrInert(errNode, doc)) {
+      const res = sanitizeUntrustedTextWithMeta(errNode.textContent, 200);
+      onRedacted(res.redactedCount);
+      if (res.text) return res.text;
+    }
+  }
+
+  // 2) Visible field-scoped server-side error element.
+  const fieldContainer = el.closest('.field, .form-group, .form-row, .input-group');
+  if (fieldContainer) {
+    const errNode = fieldContainer.querySelector(
+      '.error, .field-error, .invalid-feedback, .server-error, [data-error], [role="alert"]'
+    );
+    if (errNode && !errNode.contains(el) && !isHiddenOrInert(errNode, doc)) {
+      const res = sanitizeUntrustedTextWithMeta(errNode.textContent, 200);
+      onRedacted(res.redactedCount);
+      if (res.text) return res.text;
+    }
   }
   return '';
 }
@@ -248,9 +297,11 @@ function detectRepeatedGroup(el: Element): { key?: string; index?: number } {
   return { key: baseKey, index: 1 };
 }
 
-function detectCrossOriginFrames(doc: Document, pageOrigin: string): number {
+function detectFrames(doc: Document, pageOrigin: string): { crossOriginFrameCount: number; sameOriginFrameCount: number } {
   const frames = doc.querySelectorAll('iframe, frame');
-  let crossOriginCount = 0;
+  let crossOriginFrameCount = 0;
+  let sameOriginFrameCount = 0;
+
   frames.forEach((frame) => {
     const src = frame.getAttribute('src')?.trim();
     if (!src || src === 'about:blank' || src.startsWith('about:')) {
@@ -259,20 +310,68 @@ function detectCrossOriginFrames(doc: Document, pageOrigin: string): number {
     try {
       const resolved = new URL(src, pageOrigin !== 'null' ? pageOrigin : 'http://localhost');
       if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') {
-        crossOriginCount += 1;
+        crossOriginFrameCount += 1;
         return;
       }
       if (pageOrigin === 'null' || resolved.origin !== pageOrigin) {
-        crossOriginCount += 1;
+        crossOriginFrameCount += 1;
+      } else {
+        sameOriginFrameCount += 1;
       }
     } catch {
-      crossOriginCount += 1;
+      crossOriginFrameCount += 1;
     }
   });
-  return crossOriginCount;
+
+  return { crossOriginFrameCount, sameOriginFrameCount };
 }
 
-function detectSessionAndAuthSignals(doc: Document): {
+function detectUnsupportedWidgets(doc: Document): { total: number; summary: UnsupportedWidgetSummary } {
+  let contenteditable = 0;
+  let ariaTextbox = 0;
+  let ariaCombobox = 0;
+  let ariaCheckbox = 0;
+  let ariaRadio = 0;
+
+  // Never read .textContent or values of custom widgets — count metadata only.
+  doc.querySelectorAll('[contenteditable="true"], [contenteditable=""]').forEach((el) => {
+    if (!isHiddenOrInert(el, doc)) contenteditable += 1;
+  });
+  doc.querySelectorAll('[role="textbox"]').forEach((el) => {
+    if (!isControlElement(el) && !isHiddenOrInert(el, doc)) ariaTextbox += 1;
+  });
+  doc.querySelectorAll('[role="combobox"]').forEach((el) => {
+    if (!isControlElement(el) && !isHiddenOrInert(el, doc)) ariaCombobox += 1;
+  });
+  doc.querySelectorAll('[role="checkbox"]').forEach((el) => {
+    if (!isControlElement(el) && !isHiddenOrInert(el, doc)) ariaCheckbox += 1;
+  });
+  doc.querySelectorAll('[role="radio"]').forEach((el) => {
+    if (!isControlElement(el) && !isHiddenOrInert(el, doc)) ariaRadio += 1;
+  });
+
+  return {
+    total: contenteditable + ariaTextbox + ariaCombobox + ariaCheckbox + ariaRadio,
+    summary: { contenteditable, ariaTextbox, ariaCombobox, ariaCheckbox, ariaRadio },
+  };
+}
+
+function detectOpenShadowRoots(doc: Document): number {
+  let count = 0;
+  const all = doc.querySelectorAll('*');
+  const limit = Math.min(all.length, 2500);
+  for (let i = 0; i < limit; i++) {
+    if ((all[i] as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function detectSessionAndAuthSignals(
+  doc: Document,
+  onRedacted: (n: number) => void
+): {
   sessionExpiredDetected: boolean;
   sessionExpiredEvidence?: string;
   authOrCaptchaDetected: boolean;
@@ -289,7 +388,9 @@ function detectSessionAndAuthSignals(doc: Document): {
 
   candidates.forEach((node) => {
     if (isHiddenOrInert(node, doc)) return;
-    const text = sanitizeUntrustedText(node.textContent, 240);
+    const res = sanitizeUntrustedTextWithMeta(node.textContent, 240);
+    onRedacted(res.redactedCount);
+    const text = res.text;
     if (!text) return;
     if (!sessionExpiredDetected && SESSION_EXPIRED_PATTERNS.some((re) => re.test(text))) {
       sessionExpiredDetected = true;
@@ -300,14 +401,14 @@ function detectSessionAndAuthSignals(doc: Document): {
     }
   });
 
-  // Also check top-level visible body text briefly if no alert nodes were used.
   if (!sessionExpiredDetected && doc.body) {
-    const bodyHead = sanitizeUntrustedText(doc.body.textContent?.slice(0, 1200) ?? '', 800);
-    if (SESSION_EXPIRED_PATTERNS.some((re) => re.test(bodyHead))) {
+    const bodyHead = sanitizeUntrustedTextWithMeta(doc.body.textContent?.slice(0, 1200) ?? '', 800);
+    onRedacted(bodyHead.redactedCount);
+    if (SESSION_EXPIRED_PATTERNS.some((re) => re.test(bodyHead.text))) {
       sessionExpiredDetected = true;
       sessionExpiredEvidence = 'Page text indicates your session may have expired.';
     }
-    if (!authOrCaptchaDetected && AUTH_CAPTCHA_PATTERNS.some((re) => re.test(bodyHead))) {
+    if (!authOrCaptchaDetected && AUTH_CAPTCHA_PATTERNS.some((re) => re.test(bodyHead.text))) {
       authOrCaptchaDetected = true;
     }
   }
@@ -331,8 +432,7 @@ function buildConstraints(el: FormControl, kind: FieldKind, labelText: string, h
   if (hasNativeRequired || hasAriaRequired) {
     required = true;
     requiredSource = 'site-provided';
-  } else if (/\*\s*$|\(\s*required\s*\)|\brequired\b|आवश्यक/i.test(`${labelText} ${hintText}`)) {
-    // Conservative heuristic: only mark inferred when site visibly says required or asterisk.
+  } else if (/\*\s*$|\(\s*required\s*\)|\brequired\b|आवश्यक/iu.test(`${labelText} ${hintText}`)) {
     required = true;
     requiredSource = 'inferred';
   }
@@ -347,7 +447,7 @@ function buildConstraints(el: FormControl, kind: FieldKind, labelText: string, h
     step: el.getAttribute('step') ?? undefined,
     hasPattern: el instanceof HTMLInputElement && el.hasAttribute('pattern'),
     inputMode: el.getAttribute('inputmode') ?? undefined,
-    formatHint: deriveFormatHint(el, kind),
+    formatHint: deriveFormatHint(el, kind, hintText),
   };
 }
 
@@ -368,7 +468,7 @@ function detectDuplicateIds(doc: Document): Set<string> {
 /**
  * Pure deterministic DOM scan.
  * Never modifies values, never clicks buttons, never submits forms,
- * never reads values from sensitive/hidden/disabled/upload fields.
+ * never reads values from sensitive/hidden/disabled/upload/contenteditable fields.
  */
 export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPathSnapshot {
   const now = options.now ?? (() => new Date());
@@ -377,9 +477,15 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
     ? sanitizeOrigin(options.originOverride)
     : sanitizeOrigin(doc.location?.href ?? doc.URL ?? '');
 
+  let redactedPatternCount = 0;
+  const trackRedacted = (count: number) => {
+    redactedPatternCount += count;
+  };
+
   const forms = Array.from(doc.querySelectorAll('form')).filter((f) => !isHiddenOrInert(f, doc));
   const formIndexMap = new Map<Element, number>();
   forms.forEach((form, idx) => formIndexMap.set(form, idx));
+  const multiForm = forms.length > 1;
 
   const allControls = Array.from(doc.querySelectorAll(CONTROL_SELECTOR)).filter(isControlElement);
   const duplicateIds = detectDuplicateIds(doc);
@@ -397,8 +503,6 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
   const rawNameToFieldId = new Map<string, string>();
   const rawControlDependencyAttrs: { fieldIndex: number; attrDependsOn?: string; containerId?: string }[] = [];
   const fingerprintTokens: string[] = [];
-
-  // Map controls that declare aria-controls / data-controls -> target element IDs.
   const controllerToTargetIds = new Map<string, string[]>();
 
   let hasSubmitControl = Boolean(
@@ -406,7 +510,7 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
   );
 
   for (const el of allControls) {
-    if (fields.length >= MAX_FIELDS) break;
+    if (fields.length >= MAX_SNAPSHOT_FIELDS) break;
     if (isButtonLikeInput(el)) {
       if (el instanceof HTMLInputElement && el.type.toLowerCase() === 'submit') {
         hasSubmitControl = true;
@@ -429,10 +533,12 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
     const rawAutocomplete = el.getAttribute('autocomplete') ?? '';
     const rawName = el.getAttribute('name') ?? '';
     const rawId = el.getAttribute('id') ?? '';
-    const ariaLabel = sanitizeUntrustedText(el.getAttribute('aria-label'), 160);
-    const ariaLabelledBy = getTextFromIdList(doc, el.getAttribute('aria-labelledby'));
-    const explicitLabels = findExplicitLabels(doc, el);
-    const legend = findFieldsetLegend(el);
+    const ariaLabelMeta = sanitizeUntrustedTextWithMeta(el.getAttribute('aria-label'), 160);
+    trackRedacted(ariaLabelMeta.redactedCount);
+    const ariaLabel = ariaLabelMeta.text;
+    const ariaLabelledBy = getTextFromIdList(doc, el.getAttribute('aria-labelledby'), trackRedacted, 160);
+    const explicitLabels = findExplicitLabels(doc, el, trackRedacted);
+    const legend = findFieldsetLegend(el, trackRedacted);
 
     // Check sensitivity using metadata ONLY before ever touching `.value` or `.checked`.
     const sensitiveCategory = classifySensitiveField({
@@ -448,7 +554,6 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
       excludedSensitiveCount += 1;
       excludedByCategory[sensitiveCategory] = (excludedByCategory[sensitiveCategory] ?? 0) + 1;
       fingerprintTokens.push(`excluded:${sensitiveCategory}`);
-      // Ensure no runtime focus handle is left on sensitive controls.
       if (stampRuntimeKeys && el.hasAttribute('data-openpath-key')) {
         el.removeAttribute('data-openpath-key');
       }
@@ -462,7 +567,7 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
     let radioGroupChecked: boolean | undefined;
     let groupKey: string | undefined;
     if (kind === 'radio' && rawName) {
-      groupKey = `f${formIndex}:radio:${sanitizeIdentifier(rawName)}`;
+      groupKey = `f${formIndex}:radio:${sanitizeIdentifier(rawName).slice(0, 24)}`;
       if (processedRadioGroups.has(groupKey)) {
         continue;
       }
@@ -479,7 +584,6 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
       radioGroupChecked = groupMembers.some((m) => m.checked);
     }
 
-    // Build evidence & accessible label with uncertainty tracking.
     const evidence: FieldEvidence[] = [];
     const uncertaintyNotes: string[] = [];
     let label = '';
@@ -502,7 +606,9 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
         uncertaintyNotes.push('ARIA label and visible <label> differ.');
       }
       explicitLabels.forEach((lbl) => {
-        evidence.push({ text: lbl, source: 'label', ruleSource: 'site-provided' });
+        if (evidence.length < MAX_EVIDENCE_PER_FIELD) {
+          evidence.push({ text: lbl, source: 'label', ruleSource: 'site-provided' });
+        }
       });
       if (explicitLabels.length > 1) {
         labelUncertain = true;
@@ -513,33 +619,54 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
     if (kind === 'radio' && legend) {
       label = legend;
       evidence.unshift({ text: legend, source: 'fieldset-legend', ruleSource: 'site-provided' });
-    } else if (legend) {
+    } else if (legend && evidence.length < MAX_EVIDENCE_PER_FIELD) {
       evidence.push({ text: legend, source: 'fieldset-legend', ruleSource: 'site-provided' });
     }
 
-    const describedBy = getTextFromIdList(doc, el.getAttribute('aria-describedby'));
-    if (describedBy) {
+    const describedBy = getTextFromIdList(doc, el.getAttribute('aria-describedby'), trackRedacted, 200);
+    if (describedBy && evidence.length < MAX_EVIDENCE_PER_FIELD) {
       evidence.push({ text: describedBy, source: 'aria-describedby', ruleSource: 'site-provided' });
     }
 
-    const inlineHint = findInlineHint(el);
-    if (inlineHint && inlineHint !== describedBy) {
+    const visibleSiteError = findVisibleSiteError(doc, el, trackRedacted);
+    if (visibleSiteError && evidence.length < MAX_EVIDENCE_PER_FIELD) {
+      evidence.push({ text: visibleSiteError, source: 'aria-errormessage', ruleSource: 'site-provided' });
+    }
+
+    const inlineHint = findInlineHint(el, trackRedacted);
+    if (inlineHint && inlineHint !== describedBy && inlineHint !== visibleSiteError && evidence.length < MAX_EVIDENCE_PER_FIELD) {
       evidence.push({ text: inlineHint, source: 'inline-hint', ruleSource: 'inferred' });
     }
 
-    const placeholder = sanitizeUntrustedText(el.getAttribute('placeholder'), 120);
-    if (!label && placeholder) {
-      label = placeholder;
+    const placeholderMeta = sanitizeUntrustedTextWithMeta(el.getAttribute('placeholder'), 120);
+    trackRedacted(placeholderMeta.redactedCount);
+    if (!label && placeholderMeta.text) {
+      label = placeholderMeta.text;
       labelUncertain = true;
       uncertaintyNotes.push('No formal label found; using placeholder text (may disappear while typing).');
-      evidence.push({ text: placeholder, source: 'placeholder', ruleSource: 'inferred' });
+      if (evidence.length < MAX_EVIDENCE_PER_FIELD) {
+        evidence.push({ text: placeholderMeta.text, source: 'placeholder', ruleSource: 'inferred' });
+      }
+    }
+
+    const titleMeta = sanitizeUntrustedTextWithMeta(el.getAttribute('title'), 120);
+    trackRedacted(titleMeta.redactedCount);
+    if (!label && titleMeta.text) {
+      label = titleMeta.text;
+      labelUncertain = true;
+      uncertaintyNotes.push('No formal label found; using title attribute.');
+      if (evidence.length < MAX_EVIDENCE_PER_FIELD) {
+        evidence.push({ text: titleMeta.text, source: 'title', ruleSource: 'inferred' });
+      }
     }
 
     if (!label) {
       label = `Unlabeled ${kind} field`;
       labelUncertain = true;
       uncertaintyNotes.push('No accessible label found. Check the site instructions carefully.');
-      evidence.push({ text: 'No label detected in DOM', source: 'none', ruleSource: 'inferred' });
+      if (evidence.length < MAX_EVIDENCE_PER_FIELD) {
+        evidence.push({ text: 'No label detected in DOM', source: 'none', ruleSource: 'inferred' });
+      }
     }
 
     if (rawId && duplicateIds.has(rawId)) {
@@ -552,16 +679,21 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
       uncertaintyNotes.push('Unrecognized input type; check expected format on the site.');
     }
 
-    // Check for conflicting required cues (e.g. label says "optional" while input has required).
     const combinedCueText = `${label} ${describedBy} ${inlineHint}`;
     const hasNativeReq = el.required || el.hasAttribute('required') || el.getAttribute('aria-required') === 'true';
-    if (hasNativeReq && /\boptional\b|वैकल्पिक|ऐच्छिक/i.test(combinedCueText)) {
+    if (hasNativeReq && /\boptional\b|वैकल्पिक|ऐच्छिक/iu.test(combinedCueText)) {
       uncertaintyNotes.push('Conflicting cues: field is marked required by HTML, but visible text says optional.');
     }
 
-    const untrustedFlag = containsUntrustedInstructionPattern(
-      [label, describedBy, inlineHint, legend].filter(Boolean).join(' ')
-    );
+    // Check raw unredacted label/hints for untrusted instruction-like patterns.
+    const rawCheckText = [
+      el.getAttribute('aria-label') ?? '',
+      explicitLabels.join(' '),
+      describedBy,
+      inlineHint,
+      legend,
+    ].join(' ');
+    const untrustedFlag = containsUntrustedInstructionPattern(rawCheckText);
     if (untrustedFlag) {
       untrustedInstructionWarnings += 1;
       uncertaintyNotes.push('Visible text looks like an embedded instruction. OpenPath treats it as untrusted data.');
@@ -586,7 +718,7 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
     }
 
     const constraints = buildConstraints(el, kind, label, `${describedBy} ${inlineHint}`);
-    if (constraints.formatHint) {
+    if (constraints.formatHint && evidence.length < MAX_EVIDENCE_PER_FIELD) {
       evidence.push({
         text: constraints.formatHint,
         source: 'constraint',
@@ -594,8 +726,9 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
       });
     }
 
-    const outcome = evaluateFieldStatus(el, kind, constraints, radioGroupChecked);
-    const section = legend || findNearestSectionHeading(el);
+    const outcome = evaluateFieldStatus(el, kind, constraints, radioGroupChecked, Boolean(visibleSiteError));
+    const baseSection = legend || findNearestSectionHeading(el, trackRedacted);
+    const section = multiForm ? `Form ${formIndex + 1} · ${baseSection}` : baseSection;
     const repeatInfo = detectRepeatedGroup(el);
 
     const ruleSource: RuleSource =
@@ -654,15 +787,16 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
       order: fields.length,
       label,
       labelUncertain,
-      uncertaintyNotes,
+      uncertaintyNotes: uncertaintyNotes.slice(0, MAX_UNCERTAINTY_PER_FIELD),
       kind,
-      section,
+      section: section.slice(0, 120),
       optionCount,
       constraints,
       status: outcome.status,
       statusReason: outcome.reason,
+      hasVisibleSiteError: Boolean(visibleSiteError),
       hasValue: outcome.hasValue,
-      evidence,
+      evidence: evidence.slice(0, MAX_EVIDENCE_PER_FIELD),
       ruleSource,
       dependsOn: [],
       repeatGroupKey: repeatInfo.key,
@@ -696,7 +830,6 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
       });
     }
 
-    // Also match direct field aria-controls targeting this field's own id.
     const ownRawIdEntry = Array.from(rawIdToFieldId.entries()).find(([, fId]) => fId === field.fieldId);
     if (ownRawIdEntry) {
       controllerToTargetIds.forEach((targets, controllerFieldId) => {
@@ -709,19 +842,22 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
     if (deps.size === 0) return field;
     return {
       ...field,
-      dependsOn: Array.from(deps),
+      dependsOn: Array.from(deps).slice(0, MAX_DEPS_PER_FIELD),
     };
   });
 
-  const crossOriginFrameCount = detectCrossOriginFrames(doc, pageOrigin);
+  const { crossOriginFrameCount, sameOriginFrameCount } = detectFrames(doc, pageOrigin);
+  const unsupported = detectUnsupportedWidgets(doc);
+  const shadowRootCount = detectOpenShadowRoots(doc);
   const { sessionExpiredDetected, sessionExpiredEvidence, authOrCaptchaDetected } =
-    detectSessionAndAuthSignals(doc);
+    detectSessionAndAuthSignals(doc, trackRedacted);
 
   const page: PageContextSignals = {
     origin: pageOrigin,
     pageTitle: sanitizePageTitle(doc.title),
-    documentLang: sanitizeUntrustedText(doc.documentElement?.getAttribute('lang') || 'unknown', 16) || 'unknown',
+    documentLang: sanitizeUntrustedTextWithMeta(doc.documentElement?.getAttribute('lang') || 'unknown', 16).text || 'unknown',
     formFingerprint: computeFormFingerprint(pageOrigin, fingerprintTokens, Math.max(forms.length, 1)),
+    documentToken: options.documentToken,
     formCount: forms.length,
     sessionExpiredDetected,
     sessionExpiredEvidence,
@@ -737,6 +873,11 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
     excludedSensitiveCount,
     excludedByCategory,
     crossOriginFrameCount,
+    sameOriginFrameCount,
+    shadowRootCount,
+    unsupportedWidgetCount: unsupported.total,
+    unsupportedWidgets: unsupported.summary,
+    redactedPatternCount,
     untrustedInstructionWarnings,
   };
 

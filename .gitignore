@@ -11,6 +11,7 @@ dist-firefox/
 coverage/
 tmp/
 .verify-profile/
+release/
 
 # Editor / OS
 .DS_Store

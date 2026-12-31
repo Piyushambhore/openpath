@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>International Formats &amp; Multi-Form (Synthetic Fixture)</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header>
+      <a href="./index.html">← All OpenPath fixtures</a>
+      <h1>International Formats &amp; Multiple Forms</h1>
+      <p>Synthetic fixture covering multiple forms, date/phone/postal formats, and non-Latin scripts.</p>
+    </header>
+    <main>
+      <form class="card" novalidate onsubmit="event.preventDefault();">
+        <fieldset>
+          <legend>Personal &amp; Contact</legend>
+          <div class="field">
+            <label for="intl-date">Birth Date (DD/MM/YYYY)</label>
+            <input id="intl-date" name="birthDate" type="date" aria-describedby="intl-date-hint" required />
+            <span id="intl-date-hint" class="hint">Format: DD/MM/YYYY on printed documents.</span>
+          </div>
+          <div class="field">
+            <label for="intl-phone">International Phone</label>
+            <input id="intl-phone" name="phone" type="tel" aria-describedby="intl-phone-hint" />
+            <span id="intl-phone-hint" class="hint">Include country code, e.g. +44 or +91.</span>
+          </div>
+          <div class="field">
+            <label for="intl-post">Postal / ZIP Code</label>
+            <input id="intl-post" name="postal" type="text" required />
+          </div>
+          <div class="field">
+            <label for="jp-name">氏名 (Full Name)</label>
+            <input id="jp-name" name="jpName" type="text" />
+          </div>
+        </fieldset>
+        <button type="submit">Save Contact</button>
+      </form>
+
+      <form class="card" novalidate onsubmit="event.preventDefault();">
+        <fieldset>
+          <legend>Secondary Preference Form</legend>
+          <div class="field">
+            <label for="ar-city">المدينة (City)</label>
+            <input id="ar-city" name="city" type="text" required />
+          </div>
+          <div class="field">
+            <label for="cy-note">Примечание (Note)</label>
+            <input id="cy-note" name="note" type="text" />
+          </div>
+        </fieldset>
+        <button type="submit">Save Preferences</button>
+      </form>
+    </main>
+  </body>
+</html>

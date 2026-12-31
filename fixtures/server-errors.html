@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Visible Server-Side Errors (Synthetic Fixture)</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header>
+      <a href="./index.html">← All OpenPath fixtures</a>
+      <h1>Server-Side Validation Errors</h1>
+      <p>Synthetic fixture testing visible field errors with redacted personal values.</p>
+    </header>
+    <main>
+      <form class="card" novalidate onsubmit="event.preventDefault();">
+        <fieldset>
+          <legend>Contact Review</legend>
+          <div class="field">
+            <label for="srv-email">Email Address</label>
+            <input id="srv-email" name="email" type="email" value="bad-user@example.org" aria-invalid="true" aria-errormessage="srv-email-err" required />
+            <span id="srv-email-err" class="error" role="alert" style="color:#991b1b;font-size:12.5px;">Email bad-user@example.org is already registered.</span>
+          </div>
+          <div class="field">
+            <label for="srv-ref">Booking Reference</label>
+            <input id="srv-ref" name="bookingRef" type="text" value="REF123" required />
+            <span class="invalid-feedback" style="color:#991b1b;font-size:12.5px;">Reference rejected for number 4111-1111-1111-1111.</span>
+          </div>
+        </fieldset>
+        <button type="submit">Retry</button>
+      </form>
+    </main>
+  </body>
+</html>

@@ -20,7 +20,7 @@ export default defineUnlistedScript(() => {
     return;
   }
 
-  // Idempotent guard: reuse existing controller if user clicks Scan again.
+  // Idempotent guard: reuse existing controller if user clicks Scan again on same document.
   if (window.__openPathController) {
     window.__openPathController.scanNow();
     return;
@@ -33,10 +33,11 @@ export default defineUnlistedScript(() => {
         namespace: OPENPATH_MESSAGE_NAMESPACE,
         type: 'SNAPSHOT_UPDATED',
         tabOrigin,
+        documentToken: snapshot.page.documentToken,
         snapshot,
       })
       .catch(() => {
-        // Side panel may be closed temporarily; ignore benign delivery error.
+        // Side panel may be closed; ignore benign delivery error.
       });
   };
 
@@ -70,11 +71,19 @@ export default defineUnlistedScript(() => {
         return false;
       case 'SCAN_NOW': {
         const snapshot = controller.scanNow();
-        sendResponse({ ok: true, tabOrigin: sanitizeOrigin(window.location.href), snapshot });
+        sendResponse({
+          ok: true,
+          tabOrigin: sanitizeOrigin(window.location.href),
+          documentToken: controller.getDocumentToken(),
+          snapshot,
+        });
         return false;
       }
       case 'HIGHLIGHT_FIELD': {
-        const focused = controller.highlightField(command.runtimeKey);
+        const focused = controller.highlightField(command.runtimeKey, {
+          expectedOrigin: command.expectedOrigin,
+          expectedDocumentToken: command.expectedDocumentToken,
+        });
         sendResponse({ ok: focused });
         return false;
       }

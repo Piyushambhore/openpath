@@ -19,8 +19,27 @@ export interface UIStrings {
     readonly glossary: string;
     readonly privacy: string;
   };
+  readonly fieldSearchPlaceholder: string;
+  readonly fieldFilterAll: string;
+  readonly readAloud: string;
+  readonly stopSpeech: string;
+  readonly speechUnsupported: string;
+  readonly speechFallbackNotice: string;
+  readonly onboardingTitle: string;
+  readonly onboardingSteps: readonly string[];
+  readonly staleTabTitle: string;
+  readonly staleTabBody: string;
+  readonly permissionNeededTitle: string;
+  readonly permissionNeededBody: string;
+  readonly workerRestartedTitle: string;
+  readonly workerRestartedBody: string;
+  readonly unsupportedPageNotice: string;
+  readonly unsupportedWidgetsNote: string;
+  readonly shadowRootsNote: string;
+  readonly redactedNotice: string;
   readonly counts: {
     readonly completed: string;
+    readonly blocking: string;
     readonly missing: string;
     readonly invalid: string;
     readonly unknown: string;
@@ -88,13 +107,36 @@ export const UI_STRINGS: Readonly<Record<SupportedLocale, UIStrings>> = {
       glossary: 'Glossary',
       privacy: 'Privacy',
     },
+    fieldSearchPlaceholder: 'Search visible fields…',
+    fieldFilterAll: 'All',
+    readAloud: 'Read aloud',
+    stopSpeech: 'Stop',
+    speechUnsupported: 'Read-aloud is not available in this browser.',
+    speechFallbackNotice: 'Using fallback voice',
+    onboardingTitle: 'How to use OpenPath',
+    onboardingSteps: [
+      'Open the form you want to complete in this tab.',
+      'Click "Scan current page" (runs locally only when you ask).',
+      'Use "Next required field" or "Highlight & focus" to jump to each field and type directly on the site.',
+    ],
+    staleTabTitle: 'Tab or page changed',
+    staleTabBody: 'The previous scan was cleared so OpenPath never points at the wrong tab. Click "Scan current page" to inspect this tab.',
+    permissionNeededTitle: 'Permission needed for this tab',
+    permissionNeededBody: 'Click the OpenPath toolbar icon on this tab to grant temporary active-tab access, then click "Scan current page".',
+    workerRestartedTitle: 'Background worker refreshed',
+    workerRestartedBody: 'OpenPath restarted cleanly. Click "Scan current page" for a fresh scan of this tab.',
+    unsupportedPageNotice: 'OpenPath only inspects standard http:// or https:// pages. Browser internal pages and extension stores are unsupported.',
+    unsupportedWidgetsNote: 'Custom ARIA or contenteditable widgets were detected and are not inspected for safety.',
+    shadowRootsNote: 'Open shadow-DOM components were detected; fields inside shadow roots may not be listed.',
+    redactedNotice: 'Personal-looking text (such as emails or long numbers) was redacted from extracted snippets.',
     counts: {
       completed: 'Complete',
+      blocking: 'Blocking',
       missing: 'Missing',
       invalid: 'Invalid',
       unknown: 'Uncertain',
       optional: 'Optional',
-      excludedSensitive: 'Skipped (sensitive)',
+      excludedSensitive: 'Skipped',
     },
     statusLabels: {
       valid: 'Valid',
@@ -161,13 +203,36 @@ export const UI_STRINGS: Readonly<Record<SupportedLocale, UIStrings>> = {
       glossary: 'शब्दावली',
       privacy: 'गोपनीयता',
     },
+    fieldSearchPlaceholder: 'दिखने वाले फ़ील्ड खोजें…',
+    fieldFilterAll: 'सभी',
+    readAloud: 'पढ़कर सुनाएं',
+    stopSpeech: 'रोकें',
+    speechUnsupported: 'इस ब्राउज़र में पढ़कर सुनाने की सुविधा उपलब्ध नहीं है।',
+    speechFallbackNotice: 'वैकल्पिक आवाज़ का उपयोग',
+    onboardingTitle: 'OpenPath का उपयोग कैसे करें',
+    onboardingSteps: [
+      'इस टैब में वह फॉर्म खोलें जिसे आप भरना चाहते हैं।',
+      '"मौजूदा पेज स्कैन करें" चुनें (केवल आपके कहने पर स्थानीय रूप से चलता है)।',
+      '"अगला ज़रूरी फ़ील्ड" या "हाइलाइट व फ़ोकस" से हर फ़ील्ड पर जाएं और साइट पर स्वयं भरें।',
+    ],
+    staleTabTitle: 'टैब या पेज बदल गया',
+    staleTabBody: 'पिछला स्कैन हटा दिया गया है ताकि गलत टैब पर फ़ोकस न हो। इस टैब के लिए फिर से स्कैन करें।',
+    permissionNeededTitle: 'इस टैब के लिए अनुमति आवश्यक',
+    permissionNeededBody: 'अस्थायी अनुमति देने के लिए टूलबार पर OpenPath आइकन पर क्लिक करें, फिर स्कैन करें।',
+    workerRestartedTitle: 'बैकग्राउंड वर्कर रीफ़्रेश हुआ',
+    workerRestartedBody: 'OpenPath फिर से शुरू हुआ है। ताज़ा स्कैन के लिए क्लिक करें।',
+    unsupportedPageNotice: 'OpenPath केवल सामान्य http:// या https:// पेजों की जांच करता है।',
+    unsupportedWidgetsNote: 'कस्टम ARIA या contenteditable विजेट मिले; सुरक्षा के लिए उनकी जांच नहीं की जाती।',
+    shadowRootsNote: 'Shadow-DOM घटक मिले; उनके अंदर के फ़ील्ड सूची में नहीं आ सकते।',
+    redactedNotice: 'निकाले गए टेक्स्ट में व्यक्तिगत दिखने वाली जानकारी (जैसे ईमेल या लंबे नंबर) छुपाई गई है।',
     counts: {
       completed: 'पूर्ण',
+      blocking: 'रोकने वाले',
       missing: 'बाकी',
       invalid: 'अमान्य',
       unknown: 'अनिश्चित',
       optional: 'वैकल्पिक',
-      excludedSensitive: 'छोड़े गए (संवेदनशील)',
+      excludedSensitive: 'छोड़े गए',
     },
     statusLabels: {
       valid: 'सही',
@@ -234,13 +299,36 @@ export const UI_STRINGS: Readonly<Record<SupportedLocale, UIStrings>> = {
       glossary: 'शब्दकोश',
       privacy: 'गोपनीयता',
     },
+    fieldSearchPlaceholder: 'दिसणारी फील्ड शोधा…',
+    fieldFilterAll: 'सर्व',
+    readAloud: 'वाचून दाखवा',
+    stopSpeech: 'थांबा',
+    speechUnsupported: 'या ब्राउझरमध्ये वाचून दाखवण्याची सुविधा उपलब्ध नाही.',
+    speechFallbackNotice: 'पर्यायी आवाज वापरला',
+    onboardingTitle: 'OpenPath कसे वापरावे',
+    onboardingSteps: [
+      'तुम्हाला भरायचा असलेला फॉर्म या टॅबमध्ये उघडा.',
+      '"सध्याचे पेज स्कॅन करा" क्लिक करा (फक्त तुमच्या सूचनेवरून स्थानिक पातळीवर चालते).',
+      '"पुढील आवश्यक फील्ड" किंवा "हायलाइट व फोकस" वापरून प्रत्येक फील्डवर जा आणि साइटवर स्वतः भरा.',
+    ],
+    staleTabTitle: 'टॅब किंवा पेज बदलले',
+    staleTabBody: 'चुकीच्या टॅबवर फोकस होऊ नये म्हणून मागील स्कॅन साफ केला आहे. या टॅबसाठी पुन्हा स्कॅन करा.',
+    permissionNeededTitle: 'या टॅबसाठी परवानगी आवश्यक',
+    permissionNeededBody: 'तात्पुरती परवानगी देण्यासाठी टूलबारवरील OpenPath आयकॉनवर क्लिक करा, नंतर स्कॅन करा.',
+    workerRestartedTitle: 'बॅकग्राउंड वर्कर पुन्हा सुरू झाले',
+    workerRestartedBody: 'OpenPath नव्याने सुरू झाले आहे. ताज्या स्कॅनसाठी क्लिक करा.',
+    unsupportedPageNotice: 'OpenPath फक्त सामान्य http:// किंवा https:// पेज तपासतो.',
+    unsupportedWidgetsNote: 'कस्टम ARIA किंवा contenteditable विजेट आढळले; सुरक्षेसाठी ते तपासले जात नाहीत.',
+    shadowRootsNote: 'Shadow-DOM घटक आढळले; त्यांच्यातील फील्ड दिसणार नाहीत.',
+    redactedNotice: 'काढलेल्या मजकुरातील वैयक्तिक दिसणारी माहिती (उदा. ईमेल किंवा मोठे क्रमांक) लपवली आहे.',
     counts: {
       completed: 'पूर्ण',
+      blocking: 'अडथळे',
       missing: 'उरलेले',
       invalid: 'अवैध',
       unknown: 'अनिश्चित',
       optional: 'ऐच्छिक',
-      excludedSensitive: 'वगळलेले (संवेदनशील)',
+      excludedSensitive: 'वगळलेले',
     },
     statusLabels: {
       valid: 'योग्य',

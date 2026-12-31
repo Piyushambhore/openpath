@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nested &amp; Cross-Origin Frames (Synthetic Fixture)</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header>
+      <a href="./index.html">← All OpenPath fixtures</a>
+      <h1>Frames Boundary Fixture</h1>
+      <p>Synthetic fixture testing same-origin vs cross-origin iframe detection.</p>
+    </header>
+    <main>
+      <form class="card" novalidate onsubmit="event.preventDefault();">
+        <fieldset>
+          <legend>Top-Level Form</legend>
+          <div class="field">
+            <label for="top-name">Applicant Name</label>
+            <input id="top-name" name="name" type="text" required />
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Embedded Frames</legend>
+          <iframe title="Same-origin stub" src="./address.html" width="100%" height="80"></iframe>
+          <iframe title="Cross-origin stub" src="https://example.invalid/nested" width="100%" height="70"></iframe>
+        </fieldset>
+      </form>
+    </main>
+  </body>
+</html>

@@ -5,7 +5,9 @@ import path from 'node:path';
 
 const sizes = [16, 32, 48, 128];
 const outDir = path.resolve(process.cwd(), 'public', 'icon');
+const storeDir = path.resolve(process.cwd(), 'store');
 mkdirSync(outDir, { recursive: true });
+mkdirSync(storeDir, { recursive: true });
 
 function crc32(buf) {
   let c = 0xffffffff;
@@ -122,4 +124,5 @@ function pointToSegment(px, py, x1, y1, x2, y2) {
 for (const size of sizes) {
   writeFileSync(path.join(outDir, `${size}.png`), makeIcon(size));
 }
-console.log(`Generated ${sizes.length} icons in ${outDir}`);
+writeFileSync(path.join(storeDir, 'logo-300.png'), makeIcon(300));
+console.log(`Generated ${sizes.length} icons in ${outDir} and 300x300 store logo in ${storeDir}`);

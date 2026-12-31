@@ -331,10 +331,29 @@ async function main() {
       namespace: 'openpath.v1',
       type: 'SNAPSHOT_UPDATED',
       tabOrigin: snap.page.origin,
+      tabId: tabId ?? 1,
+      documentToken: snap.page.documentToken,
       snapshot: snap,
     });
     await panelPage.waitForTimeout(250);
     await panelPage.screenshot({ path: path.join(SCREENSHOT_DIR, 'sidepanel-steps.png'), fullPage: false });
+
+    // Verify responsive widths (320, 420, 600) have zero horizontal overflow
+    for (const width of [320, 420, 600]) {
+      await panelPage.setViewportSize({ width, height: 820 });
+      await panelPage.waitForTimeout(120);
+      const overflow = await panelPage.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+      );
+      if (overflow) {
+        throw new Error(`Horizontal overflow detected at side panel width ${width}px`);
+      }
+      if (width === 320 || width === 600) {
+        await panelPage.screenshot({ path: path.join(SCREENSHOT_DIR, `sidepanel-${width}.png`), fullPage: false });
+      }
+    }
+    await panelPage.setViewportSize({ width: 420, height: 820 });
+    console.log('PASS responsive layout verified at 320px, 420px, 600px (zero overflow)');
 
     // Exercise keyboard tab navigation across Steps -> All fields -> Glossary -> Privacy
     const stepsTab = panelPage.locator('#tab-steps');
@@ -344,6 +363,16 @@ async function main() {
     const fieldsSelected = await panelPage.locator('#tab-fields').getAttribute('aria-selected');
     if (fieldsSelected !== 'true') throw new Error('Keyboard ArrowRight did not move to All fields tab');
 
+    // Verify field search input exists and filters cleanly
+    const searchInput = panelPage.locator('#panel-fields input[type="search"]');
+    await searchInput.fill('Email');
+    await panelPage.waitForTimeout(100);
+    const fieldsText = await panelPage.locator('#panel-fields').textContent();
+    if (!fieldsText || !fieldsText.includes('Contact Email')) {
+      throw new Error('Field search did not find Contact Email');
+    }
+    await searchInput.fill('');
+
     await panelPage.keyboard.press('ArrowRight');
     await panelPage.waitForTimeout(150);
     await panelPage.screenshot({ path: path.join(SCREENSHOT_DIR, 'sidepanel-glossary.png'), fullPage: false });
@@ -351,13 +380,30 @@ async function main() {
     await panelPage.keyboard.press('ArrowRight');
     await panelPage.waitForTimeout(150);
     await panelPage.screenshot({ path: path.join(SCREENSHOT_DIR, 'sidepanel-privacy.png'), fullPage: false });
-    console.log('PASS keyboard tab navigation (Steps -> Fields -> Glossary -> Privacy) verified');
+    console.log('PASS keyboard tab navigation (Steps -> Fields -> Glossary -> Privacy) & field search verified');
+
+    // Verify stale snapshot clears immediately when ACTIVE_TAB_CHANGED fires
+    await serviceWorker.evaluate(() => {
+      chrome.runtime.sendMessage({
+        namespace: 'openpath.v1',
+        type: 'ACTIVE_TAB_CHANGED',
+        reason: 'activated',
+        tabId: 999,
+      }).catch(() => {});
+    });
+    await panelPage.waitForTimeout(200);
+    const staleText = await panelPage.textContent('body');
+    if (!staleText || !staleText.includes('Tab or page changed')) {
+      throw new Error('Stale snapshot was NOT cleared on ACTIVE_TAB_CHANGED');
+    }
+    await panelPage.screenshot({ path: path.join(SCREENSHOT_DIR, 'sidepanel-stale-tab.png'), fullPage: false });
+    console.log('PASS stale snapshot cleared on ACTIVE_TAB_CHANGED');
 
     // Switch locale to Hindi and verify UI updates cleanly
     await panelPage.selectOption('#openpath-locale', 'hi');
     await panelPage.waitForTimeout(150);
     const bodyHi = await panelPage.textContent('body');
-    if (!bodyHi || !bodyHi.includes('दोबारा स्कैन करें')) {
+    if (!bodyHi || !bodyHi.includes('मौजूदा पेज स्कैन करें')) {
       throw new Error('Hindi localization did not update UI button');
     }
     await panelPage.screenshot({ path: path.join(SCREENSHOT_DIR, 'sidepanel-hi.png'), fullPage: false });
@@ -366,7 +412,7 @@ async function main() {
     await panelPage.selectOption('#openpath-locale', 'mr');
     await panelPage.waitForTimeout(150);
     const bodyMr = await panelPage.textContent('body');
-    if (!bodyMr || !bodyMr.includes('पुन्हा स्कॅन करा')) {
+    if (!bodyMr || !bodyMr.includes('सध्याचे पेज स्कॅन करा')) {
       throw new Error('Marathi localization did not update UI button');
     }
 

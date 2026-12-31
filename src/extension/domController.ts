@@ -1,4 +1,5 @@
 import { scanDocument } from '@openpath/core/parser';
+import { generateDocumentToken, sanitizeOrigin } from '@openpath/core/privacy';
 import type { OpenPathSnapshot } from '@openpath/core/schema';
 
 const HIGHLIGHT_ATTR = 'data-openpath-highlight';
@@ -14,6 +15,7 @@ export interface DomControllerOptions {
 
 /**
  * Runtime content controller.
+ * - Binds scans to an ephemeral per-document token to reject cross-navigation stale highlights.
  * - Debounces MutationObserver updates for dynamic SPA forms.
  * - Listens to native form events (input, change, blur, invalid, reset).
  * - Highlights and focuses fields ONLY when explicitly triggered by the user.
@@ -23,6 +25,7 @@ export class OpenPathDomController {
   private readonly doc: Document;
   private readonly onSnapshot: (snapshot: OpenPathSnapshot) => void;
   private readonly debounceMs: number;
+  private readonly documentToken: string;
   private observer: MutationObserver | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private currentHighlightedEl: HTMLElement | null = null;
@@ -46,6 +49,11 @@ export class OpenPathDomController {
     this.doc = doc;
     this.onSnapshot = options.onSnapshot;
     this.debounceMs = options.debounceMs ?? DEBOUNCE_MS;
+    this.documentToken = generateDocumentToken();
+  }
+
+  getDocumentToken(): string {
+    return this.documentToken;
   }
 
   start(): OpenPathSnapshot {
@@ -63,12 +71,28 @@ export class OpenPathDomController {
   }
 
   scanNow(): OpenPathSnapshot {
-    const snapshot = scanDocument(this.doc, { stampRuntimeKeys: true });
+    const snapshot = scanDocument(this.doc, {
+      stampRuntimeKeys: true,
+      documentToken: this.documentToken,
+    });
     this.onSnapshot(snapshot);
     return snapshot;
   }
 
-  highlightField(runtimeKey: string): boolean {
+  highlightField(
+    runtimeKey: string,
+    guard?: { expectedOrigin?: string; expectedDocumentToken?: string }
+  ): boolean {
+    if (guard?.expectedDocumentToken && guard.expectedDocumentToken !== this.documentToken) {
+      return false;
+    }
+    if (guard?.expectedOrigin) {
+      const currentOrigin = sanitizeOrigin(this.doc.location?.href ?? this.doc.URL ?? '');
+      if (currentOrigin !== guard.expectedOrigin) {
+        return false;
+      }
+    }
+
     const safeKey = runtimeKey.replace(/[^a-zA-Z0-9_-]/g, '');
     if (!safeKey) return false;
 
@@ -96,7 +120,6 @@ export class OpenPathDomController {
       });
     }
 
-    // Focus ONLY on explicit user action; preventScroll avoids conflicting jump.
     if (typeof target.focus === 'function') {
       try {
         target.focus({ preventScroll: true });
@@ -212,6 +235,12 @@ export class OpenPathDomController {
         box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
         pointer-events: none;
         max-width: 280px;
+      }
+      @media (forced-colors: active) {
+        [${HIGHLIGHT_ATTR}="true"] {
+          outline: 3px solid Highlight !important;
+          box-shadow: none !important;
+        }
       }
       @media (prefers-reduced-motion: reduce) {
         [${HIGHLIGHT_ATTR}="true"] {

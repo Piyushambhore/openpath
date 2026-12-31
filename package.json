@@ -1,6 +1,6 @@
 {
   "name": "openpath",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Free, local-first, accessible browser assistant for completing complex web forms independently.",
   "license": "MIT",
   "private": true,
@@ -11,6 +11,9 @@
     "build": "wxt build",
     "build:firefox": "wxt build -b firefox",
     "zip": "wxt zip",
+    "package:release": "node scripts/package-release.mjs",
+    "assets:store": "node scripts/generate-icons.mjs",
+    "preview:isolated": "node scripts/open-isolated-preview.mjs",
     "typecheck": "wxt prepare && tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

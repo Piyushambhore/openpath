@@ -14,11 +14,14 @@ export function evaluateFieldStatus(
   el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
   kind: FieldKind,
   constraints: FieldConstraints,
-  radioGroupChecked?: boolean
+  radioGroupChecked?: boolean,
+  hasVisibleSiteError?: boolean
 ): FieldValidationOutcome {
-  // Handle radio button groups as a single logical answer.
   if (kind === 'radio') {
     const checked = radioGroupChecked ?? (el instanceof HTMLInputElement ? el.checked : false);
+    if (hasVisibleSiteError) {
+      return { status: 'invalid', reason: 'Visible site error message shown', hasValue: checked };
+    }
     if (checked) {
       return { status: 'valid', reason: 'Selection made', hasValue: true };
     }
@@ -30,6 +33,9 @@ export function evaluateFieldStatus(
 
   if (kind === 'checkbox') {
     const checked = el instanceof HTMLInputElement ? el.checked : false;
+    if (hasVisibleSiteError) {
+      return { status: 'invalid', reason: 'Visible site error message shown', hasValue: checked };
+    }
     if (checked) {
       return { status: 'valid', reason: 'Checked', hasValue: true };
     }
@@ -40,12 +46,14 @@ export function evaluateFieldStatus(
   }
 
   const ariaInvalid = el.getAttribute('aria-invalid');
-  if (ariaInvalid === 'true') {
-    // Check emptiness without reading/exposing content.
-    const nonEmpty = el.value.trim().length > 0;
+  if (ariaInvalid === 'true' || hasVisibleSiteError) {
+    const nonEmpty =
+      el instanceof HTMLSelectElement
+        ? el.selectedIndex >= 0 && (el.options[el.selectedIndex]?.value.trim() ?? '') !== ''
+        : el.value.trim().length > 0;
     return {
       status: 'invalid',
-      reason: 'Marked invalid by the site',
+      reason: hasVisibleSiteError ? 'Visible site error message shown' : 'Marked invalid by the site',
       hasValue: nonEmpty,
     };
   }
@@ -76,7 +84,6 @@ export function evaluateFieldStatus(
     return { status: 'unknown', reason: 'Optional field is empty', hasValue: false };
   }
 
-  // Evaluate native constraint validity without exposing the typed string.
   const validity = el.validity;
   if (validity) {
     if (validity.typeMismatch) {
@@ -131,7 +138,6 @@ export function evaluateFieldStatus(
     }
   }
 
-  // Extra deterministic check for whitespace-only vs minLength when jsdom/browsers don't trim.
   if (constraints.minLength !== undefined && rawLength < constraints.minLength) {
     return {
       status: 'invalid',
@@ -158,12 +164,23 @@ function formatTypeMismatchReason(kind: FieldKind): string {
 
 export function deriveFormatHint(
   el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
-  kind: FieldKind
+  kind: FieldKind,
+  hintText = ''
 ): string | undefined {
   if (kind === 'email') return 'Email format (name@example.com)';
-  if (kind === 'tel') return 'Phone number';
+  if (kind === 'tel') {
+    if (/\+\d{1,3}|country\s*code|international/i.test(hintText)) {
+      return 'International phone number (include country code if asked)';
+    }
+    return 'Phone number';
+  }
   if (kind === 'url') return 'Web address (https://...)';
-  if (kind === 'date') return 'Date';
+  if (kind === 'date') {
+    if (/dd\/mm\/yyyy/i.test(hintText)) return 'Date (DD/MM/YYYY)';
+    if (/mm\/dd\/yyyy/i.test(hintText)) return 'Date (MM/DD/YYYY)';
+    if (/yyyy-mm-dd/i.test(hintText)) return 'Date (YYYY-MM-DD)';
+    return 'Date';
+  }
   if (kind === 'time') return 'Time';
   if (kind === 'number') {
     const min = el.getAttribute('min');

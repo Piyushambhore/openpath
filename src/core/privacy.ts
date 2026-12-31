@@ -7,8 +7,17 @@ const MAX_TITLE_LENGTH = 120;
 const UNSAFE_CHARS_RE =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
 
-// Strip HTML tags if a site accidentally puts markup in aria-label / title / legend text.
+// Strip HTML tags if a site puts markup in aria-label / title / legend text.
 const HTML_TAG_RE = /<[^>]{0,200}>/g;
+
+// Scrub accidental personal/secret values echoed inside labels, hints, ARIA text, or server-side errors.
+const EMAIL_RE = /\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/g;
+const BEARER_TOKEN_RE = /\b(?:Bearer|Token|Key|Secret)\s+[A-Za-z0-9._~+/=-]{8,}\b/gi;
+const URL_QUERY_RE = /(https?:\/\/[^\s?#"']+)\?[^\s#"']+/gi;
+const PAN_TOKEN_RE = /\b[A-Z]{5}[0-9]{4}[A-Z]\b/g;
+// Formatted or continuous 9+ digit sequences (cards, Aadhaar, SSN, bank accounts, phones).
+// Leaves short numbers like PIN codes (6 digits), years (4 digits), or min/max constraints intact.
+const LONG_DIGITS_RE = /(?:\+?\d[\d\s-]{8,}\d|\b\d{9,}\b)/g;
 
 // Detect suspicious instruction-like strings embedded in form labels/hints (prompt injection / social engineering).
 const UNTRUSTED_INSTRUCTION_PATTERNS: readonly RegExp[] = [
@@ -21,17 +30,60 @@ const UNTRUSTED_INSTRUCTION_PATTERNS: readonly RegExp[] = [
   /\bjavascript\s*:/i,
   /\bdocument\.cookie\b/i,
   /\bbypass\s+(captcha|login|auth|security)\b/i,
+  /\boverride\s+privacy\b/i,
 ];
 
-export function sanitizeUntrustedText(raw: string | null | undefined, maxLength = MAX_TEXT_LENGTH): string {
-  if (!raw) return '';
+export interface RedactionResult {
+  readonly text: string;
+  readonly redactedCount: number;
+}
+
+/**
+ * Redacts personal-looking tokens that a website might echo back inside error messages,
+ * ARIA descriptions, or labels (emails, long digit runs, PAN-like tokens, URL queries, bearer tokens).
+ */
+export function redactPersonalPatterns(raw: string): RedactionResult {
+  let redactedCount = 0;
+  const countReplace = (input: string, re: RegExp, replacement: string): string => {
+    return input.replace(re, () => {
+      redactedCount += 1;
+      return replacement;
+    });
+  };
+
+  let out = raw;
+  out = countReplace(out, BEARER_TOKEN_RE, '[token redacted]');
+  out = out.replace(URL_QUERY_RE, (_m, base: string) => {
+    redactedCount += 1;
+    return `${base}?[query redacted]`;
+  });
+  out = countReplace(out, EMAIL_RE, '[email redacted]');
+  out = countReplace(out, PAN_TOKEN_RE, '[id redacted]');
+  out = countReplace(out, LONG_DIGITS_RE, '[number redacted]');
+
+  return { text: out, redactedCount };
+}
+
+export function sanitizeUntrustedTextWithMeta(
+  raw: string | null | undefined,
+  maxLength = MAX_TEXT_LENGTH
+): RedactionResult {
+  if (!raw) return { text: '', redactedCount: 0 };
   const stripped = raw
     .replace(UNSAFE_CHARS_RE, ' ')
     .replace(HTML_TAG_RE, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (stripped.length <= maxLength) return stripped;
-  return `${stripped.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+  const redacted = redactPersonalPatterns(stripped);
+  const finalText =
+    redacted.text.length <= maxLength
+      ? redacted.text
+      : `${redacted.text.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+  return { text: finalText, redactedCount: redacted.redactedCount };
+}
+
+export function sanitizeUntrustedText(raw: string | null | undefined, maxLength = MAX_TEXT_LENGTH): string {
+  return sanitizeUntrustedTextWithMeta(raw, maxLength).text;
 }
 
 export function sanitizePageTitle(raw: string | null | undefined): string {
@@ -40,7 +92,12 @@ export function sanitizePageTitle(raw: string | null | undefined): string {
 
 export function containsUntrustedInstructionPattern(raw: string | null | undefined): boolean {
   if (!raw) return false;
-  const cleaned = sanitizeUntrustedText(raw, 600);
+  const cleaned = raw
+    .replace(UNSAFE_CHARS_RE, ' ')
+    .replace(HTML_TAG_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 600);
   return UNTRUSTED_INSTRUCTION_PATTERNS.some((re) => re.test(cleaned));
 }
 
@@ -85,10 +142,13 @@ const SENSITIVE_RULES: readonly SensitiveRule[] = [
     autocompleteTokens: ['current-password', 'new-password'],
     metadataPatterns: [
       /\bpassword\b/i,
+      /\bpasswd\b/i,
+      /\bpwd\b/i,
       /\bpasscode\b/i,
       /\bpassphrase\b/i,
-      /\bpin\s*(code|number)?\b/i,
+      /\bpin\s*(code|number|num)?\b/i,
       /\bsecurity\s+question\b/i,
+      /\blogin\s+secret\b/i,
       /पासवर्ड/u,
       /संकेतशब्द/u,
     ],
@@ -104,11 +164,12 @@ const SENSITIVE_RULES: readonly SensitiveRule[] = [
     metadataPatterns: [
       /\botp\b/i,
       /\b2fa\b/i,
-      /\bmfa\b/i,
+      /\bmfa(\s*code)?\b/i,
       /\bone[-\s]?time\s*(code|password|pin)\b/i,
       /\bverification\s*code\b/i,
       /\bauthenticator\s*code\b/i,
       /\btotp\b/i,
+      /\bauth\s*code\b/i,
       /\bsecurity\s*code\b/i,
       /ओटीपी/u,
     ],
@@ -117,21 +178,26 @@ const SENSITIVE_RULES: readonly SensitiveRule[] = [
     category: 'identity',
     metadataPatterns: [
       /\bssn\b/i,
+      /\bssn\s*4\b/i,
       /\bsocial\s*security\b/i,
+      /\bsin\s*(number|no)?\b/i,
       /\baadhaar\b/i,
       /\baadhar\b/i,
       /\buidai\b/i,
       /\bpan\s*(card|number|no|num)?\b/i,
-      /\bpassport\s*(number|no|num)\b/i,
+      /\bpassport\s*(number|no|num)?\b/i,
       /\bdriver'?s?\s*licen[cs]e\s*(number|no|num)?\b/i,
       /\bdriving\s*licen[cs]e\s*(number|no|num)?\b/i,
       /\bnational\s*id\b/i,
+      /\bnino\b/i,
       /\bvoter\s*id\b/i,
       /\bepic\s*(number|no)?\b/i,
-      /\btax\s*(id|identification)\b/i,
+      /\btax\s*(id|identification|payer\s*id)\b/i,
       /\bein\b/i,
       /\bitin\b/i,
+      /\btin\s*(number|no)?\b/i,
       /\bnin\b/i,
+      /\bcpf\b/i,
       /आधार/u,
       /पैन/u,
       /पॅन/u,
@@ -155,9 +221,10 @@ const SENSITIVE_RULES: readonly SensitiveRule[] = [
       /\bdebit\s*card\b/i,
       /\bcvv\b/i,
       /\bcvc\b/i,
+      /\bcvn\b/i,
       /\bcsc\b/i,
       /\bexpir(y|ation)\s*(date|month|year)?\b/i,
-      /\bpayment\s*(card|method|pin|secret)\b/i,
+      /\bpayment\s*(card|method|pin|secret|ref)\b/i,
       /\bcard\s*security\b/i,
       /\bcc[-_ ]?(num|number|csc|cvv|exp)\b/i,
     ],
@@ -166,13 +233,26 @@ const SENSITIVE_RULES: readonly SensitiveRule[] = [
     category: 'banking',
     metadataPatterns: [
       /\b(bank\s+)?account\s*(number|no|num)\b/i,
+      /\bacct\s*(number|no|num)\b/i,
       /\brouting\s*(number|no|num)\b/i,
       /\bifsc\b/i,
       /\biban\b/i,
+      /\bbic\b/i,
       /\bswift\s*(code)?\b/i,
       /\bsort\s*code\b/i,
       /\bupi\s*(id|pin|handle)?\b/i,
       /\bmicr\b/i,
+      /\butr\s*(number|no)?\b/i,
+    ],
+  },
+  {
+    category: 'medical',
+    metadataPatterns: [
+      /\bmedical\s*record\s*(number|no|id)?\b/i,
+      /\bmrn\b/i,
+      /\bmedicare\s*(number|id)?\b/i,
+      /\bhealth\s*insurance\s*(id|number|no|policy)\b/i,
+      /\bpolicy\s*(number|no)\b/i,
     ],
   },
   {
@@ -189,6 +269,9 @@ const SENSITIVE_RULES: readonly SensitiveRule[] = [
       /\brecovery\s*code\b/i,
       /\bbackup\s*code\b/i,
       /\bseed\s*phrase\b/i,
+      /\bmnemonic\b/i,
+      /\btoken\b/i,
+      /\bsecret\b/i,
     ],
   },
 ];
@@ -246,7 +329,7 @@ export function classifySensitiveField(input: SensitiveCheckInput): SensitiveCat
 
 /**
  * Deterministic 64-bit FNV-1a hash formatted as 16 lowercase hex chars.
- * Used for safe non-reversible form fingerprints and stable structural IDs.
+ * Used for safe non-reversible form fingerprints and stable non-personal field IDs.
  */
 export function stableHash(input: string): string {
   let hash = 0xcbf29ce484222325n;
@@ -259,6 +342,11 @@ export function stableHash(input: string): string {
   return hash.toString(16).padStart(16, '0');
 }
 
+/**
+ * Builds a strictly non-personal structural field ID.
+ * Does NOT embed raw name/id strings so personalized IDs (e.g. id="alice@example.org")
+ * can never leak into snapshots or checkpoints.
+ */
 export function buildSafeFieldId(parts: {
   readonly formIndex: number;
   readonly tagName: string;
@@ -267,16 +355,11 @@ export function buildSafeFieldId(parts: {
   readonly rawId: string;
   readonly occurrenceIndex: number;
 }): string {
-  const rawToken = (parts.rawName || parts.rawId || `${parts.tagName}-${parts.kind}`)
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 32);
+  const safeKind = parts.kind.toLowerCase().replace(/[^a-z0-9-]+/g, '').slice(0, 16) || 'field';
   const digest = stableHash(
     `${parts.formIndex}|${parts.tagName}|${parts.kind}|${parts.rawName}|${parts.rawId}|${parts.occurrenceIndex}`
-  ).slice(0, 8);
-  const base = rawToken || 'field';
-  return `f${parts.formIndex}.${base}.${digest}`;
+  ).slice(0, 10);
+  return `f${parts.formIndex}.${safeKind}.${digest}`;
 }
 
 export function computeFormFingerprint(
@@ -286,6 +369,20 @@ export function computeFormFingerprint(
 ): string {
   const payload = `${origin}|forms:${formCount}|${fieldSignatures.join('|')}`;
   return `fp_${stableHash(payload)}`;
+}
+
+/** Generates a random ephemeral per-document token (not tied to user data). */
+export function generateDocumentToken(): string {
+  const bytes = new Uint8Array(6);
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `doc-${hex}`;
 }
 
 /** Strips non-alphanumeric characters to produce a safe identifier token. */

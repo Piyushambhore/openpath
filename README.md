@@ -1,10 +1,10 @@
-# OpenPath v0.1
+# OpenPath v0.2.0 (Release Candidate)
 
 Free, local-first, accessible browser assistant for completing complex web forms independently — government portals, admissions, bookings, clinic intake, and everyday online workflows.
 
 OpenPath works **alongside** existing websites as a calm, deterministic guide. It is **not** a chatbot, **not** an autonomous submitter, and **not** a cloud service.
 
-> **Status:** v0.1 developer build (local only — not published to browser stores).
+> **Status:** v0.2.0 Release Candidate (local only — not published to browser stores). See [CHANGELOG.md](./CHANGELOG.md), [PRIVACY_POLICY.md](./docs/PRIVACY_POLICY.md), [STORE_LISTING.md](./docs/STORE_LISTING.md), [SECURITY_AUDIT_V02.md](./docs/SECURITY_AUDIT_V02.md), [INSTALL_AND_FEEDBACK.md](./docs/INSTALL_AND_FEEDBACK.md), and [MANUAL_VERIFICATION.md](./docs/MANUAL_VERIFICATION.md).
 
 ## What OpenPath Does
 

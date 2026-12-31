@@ -18,6 +18,10 @@ const FIXTURE_FILES = [
   'spa-conditional.html',
   'expired-session.html',
   'sensitive-fields.html',
+  'malicious-canary.html',
+  'international-formats.html',
+  'server-errors.html',
+  'nested-iframes.html',
 ];
 
 describe('synthetic fixture smoke tests', () => {
