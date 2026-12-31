@@ -8,8 +8,8 @@ describe('multi-form, international formats, and visible server errors', () => {
       <form>
         <fieldset>
           <legend>Contact</legend>
-          <label for="d">Birth Date</label>
-          <input id="d" name="dob" type="date" aria-describedby="dh" required />
+          <label for="d">Preferred Date</label>
+          <input id="d" name="visitDate" type="date" aria-describedby="dh" required />
           <span id="dh">Format: DD/MM/YYYY</span>
           <label for="p">Phone</label>
           <input id="p" name="phone" type="tel" aria-describedby="ph" />

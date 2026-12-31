@@ -108,6 +108,8 @@ export function buildTaskGraph(fields: readonly SafeFieldDescriptor[]): TaskGrap
   let completedRequired = 0;
   let missingRequired = 0;
   let invalidFields = 0;
+  let invalidRequiredFields = 0;
+  let unknownRequiredFields = 0;
   let unknownFields = 0;
   let validFields = 0;
   let nextRequiredFieldId: string | null = null;
@@ -124,6 +126,13 @@ export function buildTaskGraph(fields: readonly SafeFieldDescriptor[]): TaskGrap
         completedRequired += 1;
       } else if (field.status === 'missing') {
         missingRequired += 1;
+        if (nextRequiredFieldId === null) {
+          nextRequiredFieldId = field.fieldId;
+        }
+      } else if (field.status === 'invalid') {
+        invalidRequiredFields += 1;
+      } else if (field.status === 'unknown') {
+        unknownRequiredFields += 1;
         if (nextRequiredFieldId === null) {
           nextRequiredFieldId = field.fieldId;
         }
@@ -152,6 +161,12 @@ export function buildTaskGraph(fields: readonly SafeFieldDescriptor[]): TaskGrap
     }
   }
 
+  const allVisibleRequiredComplete =
+    requiredFields > 0 &&
+    completedRequired === requiredFields &&
+    invalidRequiredFields === 0 &&
+    unknownRequiredFields === 0;
+
   const counts: TaskGraphCounts = {
     totalFields: ordered.length,
     requiredFields,
@@ -159,7 +174,9 @@ export function buildTaskGraph(fields: readonly SafeFieldDescriptor[]): TaskGrap
     completedRequired,
     missingRequired,
     invalidFields,
-    blockingFields: missingRequired + invalidFields,
+    invalidRequiredFields,
+    unknownRequiredFields,
+    blockingFields: missingRequired + invalidFields + unknownRequiredFields,
     unknownFields,
     validFields,
   };
@@ -167,10 +184,12 @@ export function buildTaskGraph(fields: readonly SafeFieldDescriptor[]): TaskGrap
   return {
     steps,
     counts,
-    // Prioritize invalid field first (fix broken input before moving on) or earliest missing required field.
+    // Prioritize invalid field first (fix broken input before moving on) or earliest missing/unknown required field.
     nextRequiredFieldId: firstInvalidFieldId ?? nextRequiredFieldId,
     firstInvalidFieldId,
     orderedFieldIds: ordered.map((f) => f.fieldId),
     dependencyEdges,
+    manualReviewSections: [],
+    allVisibleRequiredComplete,
   };
 }

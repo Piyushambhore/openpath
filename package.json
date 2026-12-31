@@ -1,6 +1,6 @@
 {
   "name": "openpath",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "description": "Free, local-first, accessible browser assistant for completing complex web forms independently.",
   "license": "MIT",
   "private": true,

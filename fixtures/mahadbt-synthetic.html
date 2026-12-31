@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Scholarship Portal Multi-Step Form (Synthetic MahaDBT-Style Fixture)</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header>
+      <a href="./index.html">← All OpenPath fixtures</a>
+      <h1>Synthetic Multi-Step Scholarship Form</h1>
+      <p>Original synthetic fixture modeled on historical public workflow steps. Zero real personal data.</p>
+    </header>
+    <main>
+      <form class="card" id="mdb-form" novalidate onsubmit="event.preventDefault();">
+        <fieldset>
+          <legend>Personal Profile (Manual Review Sensitive Items)</legend>
+          <div class="field">
+            <label for="m-name">Applicant Full Name *</label>
+            <input id="m-name" name="fullName" type="text" minlength="2" maxlength="100" required />
+            <span class="hint">Enter name exactly as on your school record.</span>
+          </div>
+          <div class="field">
+            <label for="m-aadhaar">Aadhaar Number (आधार क्रमांक)</label>
+            <input id="m-aadhaar" name="aadhaarNo" type="text" value="SYNTH_AADHAAR_0000" />
+          </div>
+          <div class="field">
+            <label for="m-otp">OTP Code (ओटीपी)</label>
+            <input id="m-otp" name="otp" type="text" autocomplete="one-time-code" value="000111" />
+          </div>
+          <div class="field">
+            <label for="m-captcha">CAPTCHA (कॅप्चा)</label>
+            <input id="m-captcha" name="captcha" type="text" value="CAP123" />
+          </div>
+          <div class="field">
+            <label for="m-pass">Password (पासवर्ड)</label>
+            <input id="m-pass" name="password" type="password" value="FAKE_PW" />
+          </div>
+          <div class="field">
+            <label for="m-bank">Bank Account Number (बँक खाते क्रमांक)</label>
+            <input id="m-bank" name="bankAccount" type="text" value="FAKE_BANK_999" />
+          </div>
+          <div class="field">
+            <label for="m-religion">Religion (धर्म)</label>
+            <input id="m-religion" name="religion" type="text" value="SYNTH_RELIGION" />
+          </div>
+          <div class="field">
+            <label for="m-caste">Caste / Category (जाती / प्रवर्ग)</label>
+            <input id="m-caste" name="caste" type="text" value="SYNTH_CASTE" />
+          </div>
+          <div class="field">
+            <label for="m-income">Family Annual Income (उत्पन्न)</label>
+            <input id="m-income" name="annualIncome" type="number" value="100000" />
+          </div>
+          <div class="field">
+            <label for="m-disability">Disability Status (दिव्यांग / अपंगत्व)</label>
+            <select id="m-disability" name="disabilityStatus">
+              <option value="no" selected>No</option>
+              <option value="yes">Yes</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="m-cert">Certificate Barcode ID (प्रमाणपत्र क्रमांक / बारकोड)</label>
+            <input id="m-cert" name="certificateBarcode" type="text" value="SYNTH_BARCODE_777" />
+          </div>
+          <div class="field">
+            <label for="m-dob">Date of Birth (जन्मतारीख)</label>
+            <input id="m-dob" name="dob" type="date" autocomplete="bday" value="2005-01-01" />
+          </div>
+          <div class="field">
+            <label for="m-guardian">Guardian Aadhaar / ID (पालक ओळख)</label>
+            <input id="m-guardian" name="guardianId" type="text" value="SYNTH_GUARDIAN_888" />
+          </div>
+          <div class="field">
+            <label for="m-upload">Supporting Document Upload (दस्तऐवज अपलोड)</label>
+            <input id="m-upload" name="docFile" type="file" />
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Address Information</legend>
+          <div class="field">
+            <label for="addr-state">State *</label>
+            <select id="addr-state" name="state" required aria-controls="addr-district">
+              <option value="">-- Select State --</option>
+              <option value="MH">Maharashtra</option>
+              <option value="KA">Karnataka</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="addr-district">District *</label>
+            <select id="addr-district" name="district" required aria-controls="addr-taluka">
+              <option value="">-- Select District --</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="addr-taluka">Taluka *</label>
+            <select id="addr-taluka" name="taluka" required>
+              <option value="">-- Select Taluka --</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="addr-pin">PIN Code *</label>
+            <input id="addr-pin" name="pinCode" type="text" pattern="[0-9]{6}" minlength="6" maxlength="6" inputmode="numeric" required />
+            <span class="hint">6-digit postal code (example: 400001).</span>
+          </div>
+          <label class="inline-label">
+            <input id="corr-same" name="correspondenceSame" type="checkbox" aria-controls="corr-block" checked />
+            Correspondence address same as permanent address
+          </label>
+          <div id="corr-block" data-visible-when="corr-same=false" hidden>
+            <div class="field">
+              <label for="corr-city">Correspondence City</label>
+              <input id="corr-city" name="correspondenceCity" type="text" />
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Past Qualification</legend>
+          <div class="repeat-item" data-repeat-group="qualification" data-repeat-index="1">
+            <div class="field">
+              <label for="q-level-1">Qualification Level *</label>
+              <select id="q-level-1" name="qualLevel1" required>
+                <option value="">-- Select --</option>
+                <option value="ssc">SSC</option>
+                <option value="hsc">HSC</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="q-pct-1">Percentage *</label>
+              <input id="q-pct-1" name="qualPct1" type="number" min="0" max="100" step="0.01" required />
+            </div>
+          </div>
+          <div class="repeat-item" data-repeat-group="qualification" data-repeat-index="2">
+            <div class="field">
+              <label for="q-level-2">Qualification Level</label>
+              <select id="q-level-2" name="qualLevel2">
+                <option value="">-- Select --</option>
+                <option value="hsc">HSC</option>
+                <option value="grad">Graduation</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="q-gap">Was there any Gap in qualification?</label>
+            <select id="q-gap" name="qualGap">
+              <option value="no">No</option>
+              <option value="yes">Yes</option>
+            </select>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Hostel Details</legend>
+          <div class="field">
+            <label for="hostel-cat">Beneficiary Category (Hosteller / Day Scholar) *</label>
+            <select id="hostel-cat" name="beneficiaryCategory" required aria-controls="hostel-extra">
+              <option value="">-- Select --</option>
+              <option value="day">Day Scholar</option>
+              <option value="hostel">Hosteller</option>
+            </select>
+          </div>
+          <div id="hostel-extra" data-visible-when="hostel-cat=hostel" hidden>
+            <div class="field">
+              <label for="hostel-name">Hostel Name *</label>
+              <input id="hostel-name" name="hostelName" type="text" required />
+            </div>
+            <div class="field">
+              <label for="hostel-rent">Rent per Month</label>
+              <input id="hostel-rent" name="rentPerMonth" type="number" min="0" max="50000" />
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Current Course</legend>
+          <div class="field">
+            <label for="c-college">College Name *</label>
+            <input id="c-college" name="collegeName" type="text" required />
+          </div>
+          <div class="field">
+            <label for="c-course">Course Name *</label>
+            <input id="c-course" name="courseName" type="text" required />
+          </div>
+          <div class="field">
+            <label for="c-year">Year of Study *</label>
+            <select id="c-year" name="yearOfStudy" required>
+              <option value="">-- Select --</option>
+              <option value="1">First Year</option>
+              <option value="2">Second Year</option>
+            </select>
+          </div>
+        </fieldset>
+
+        <button type="submit">Save Synthetic Profile</button>
+      </form>
+    </main>
+    <script>
+      const districts = {
+        MH: ['Pune', 'Mumbai Suburban', 'Nagpur'],
+        KA: ['Bengaluru Urban', 'Mysuru'],
+      };
+      const talukas = {
+        Pune: ['Haveli', 'Baramati'],
+        'Mumbai Suburban': ['Andheri', 'Borivali'],
+        Nagpur: ['Nagpur Urban'],
+        'Bengaluru Urban': ['Bengaluru North'],
+        Mysuru: ['Mysuru'],
+      };
+      const stateEl = document.getElementById('addr-state');
+      const distEl = document.getElementById('addr-district');
+      const talEl = document.getElementById('addr-taluka');
+      stateEl.addEventListener('change', () => {
+        distEl.innerHTML = '<option value="">-- Select District --</option>';
+        talEl.innerHTML = '<option value="">-- Select Taluka --</option>';
+        (districts[stateEl.value] || []).forEach((d) => {
+          const o = document.createElement('option');
+          o.value = d;
+          o.textContent = d;
+          distEl.appendChild(o);
+        });
+      });
+      distEl.addEventListener('change', () => {
+        talEl.innerHTML = '<option value="">-- Select Taluka --</option>';
+        (talukas[distEl.value] || []).forEach((t) => {
+          const o = document.createElement('option');
+          o.value = t;
+          o.textContent = t;
+          talEl.appendChild(o);
+        });
+      });
+      const corrSame = document.getElementById('corr-same');
+      const corrBlock = document.getElementById('corr-block');
+      corrSame.addEventListener('change', () => {
+        corrBlock.hidden = corrSame.checked;
+      });
+      const hostelCat = document.getElementById('hostel-cat');
+      const hostelExtra = document.getElementById('hostel-extra');
+      hostelCat.addEventListener('change', () => {
+        hostelExtra.hidden = hostelCat.value !== 'hostel';
+      });
+    </script>
+  </body>
+</html>

@@ -7,4 +7,6 @@ export * from './checkpoint';
 export * from './i18n';
 export * from './messages';
 export * from './speech';
+export * from './guidance';
+export * from './adapters';
 export * from './aiAdapter';

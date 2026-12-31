@@ -495,6 +495,7 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
   let excludedSensitiveCount = 0;
   let untrustedInstructionWarnings = 0;
   const excludedByCategory: Partial<Record<SensitiveCategory, number>> = {};
+  const manualReviewSectionSet = new Set<string>();
 
   const fields: SafeFieldDescriptor[] = [];
   const processedRadioGroups = new Set<string>();
@@ -553,6 +554,10 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
     if (sensitiveCategory) {
       excludedSensitiveCount += 1;
       excludedByCategory[sensitiveCategory] = (excludedByCategory[sensitiveCategory] ?? 0) + 1;
+      const reviewSection = legend || findNearestSectionHeading(el, trackRedacted);
+      if (reviewSection) {
+        manualReviewSectionSet.add(reviewSection.slice(0, 120));
+      }
       fingerprintTokens.push(`excluded:${sensitiveCategory}`);
       if (stampRuntimeKeys && el.hasAttribute('data-openpath-key')) {
         el.removeAttribute('data-openpath-key');
@@ -881,7 +886,11 @@ export function scanDocument(doc: Document, options: ScanOptions = {}): OpenPath
     untrustedInstructionWarnings,
   };
 
-  const taskGraph = buildTaskGraph(resolvedFields);
+  const baseGraph = buildTaskGraph(resolvedFields);
+  const taskGraph = {
+    ...baseGraph,
+    manualReviewSections: Array.from(manualReviewSectionSet),
+  };
 
   return {
     schemaVersion: OPENPATH_SCHEMA_VERSION,

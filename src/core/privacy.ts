@@ -156,7 +156,20 @@ const SENSITIVE_RULES: readonly SensitiveRule[] = [
   {
     category: 'file-upload',
     types: ['file'],
-    metadataPatterns: [],
+    metadataPatterns: [/अपलोड/u, /दस्तऐवज\s*अपलोड/u],
+  },
+  {
+    category: 'captcha',
+    metadataPatterns: [
+      /\bcaptcha\b/i,
+      /\brecaptcha\b/i,
+      /\bhcaptcha\b/i,
+      /\bturnstile\b/i,
+      /\bsecurity\s*image\b/i,
+      /\benter\s+the\s+code\s+shown\b/i,
+      /कैप्चा/u,
+      /कॅप्चा/u,
+    ],
   },
   {
     category: 'otp',
@@ -172,6 +185,86 @@ const SENSITIVE_RULES: readonly SensitiveRule[] = [
       /\bauth\s*code\b/i,
       /\bsecurity\s*code\b/i,
       /ओटीपी/u,
+    ],
+  },
+  {
+    category: 'dob',
+    autocompleteTokens: ['bday', 'bday-day', 'bday-month', 'bday-year'],
+    metadataPatterns: [
+      /\bdob\b/i,
+      /\bdate\s*of\s*birth\b/i,
+      /\bbirth\s*date\b/i,
+      /\bbirthday\b/i,
+      /जन्मतारीख/u,
+      /जन्म\s*तिथि/u,
+      /जन्म\s*दिनांक/u,
+    ],
+  },
+  {
+    category: 'guardian',
+    metadataPatterns: [
+      /\bguardian\s*(id|aadhaar|aadhar|pan|passport|ssn|number|no|identity|name|mobile|phone)\b/i,
+      /\bparent\s*(id|aadhaar|aadhar|pan|passport|ssn|identity)\b/i,
+      /\bfather\s*(id|aadhaar|aadhar|pan|identity)\b/i,
+      /\bmother\s*(id|aadhaar|aadhar|pan|identity)\b/i,
+      /पालक\s*(ओळख|आधार|पॅन|क्रमांक)/u,
+      /अभिभावक\s*(पहचान|आधार|पैन|संख्या)/u,
+    ],
+  },
+  {
+    category: 'certificate',
+    metadataPatterns: [
+      /\bcertificate\s*(number|no|num|id|code)\b/i,
+      /\bbarcode\s*(number|no|num|id|code)?\b/i,
+      /\bcert\s*(no|num|id)\b/i,
+      /\bdocument\s*(id|number|no|barcode)\b/i,
+      /\bdomicile\s*(number|no|id)\b/i,
+      /\bcaste\s*validity\s*(number|no|id)?\b/i,
+      /प्रमाणपत्र\s*(क्रमांक|संख्या|नंबर)/u,
+      /बारकोड/u,
+    ],
+  },
+  {
+    category: 'income',
+    metadataPatterns: [
+      /\bfamily\s*(annual\s*)?income\b/i,
+      /\bannual\s*income\b/i,
+      /\bincome\s*(amount|range|certificate|details|group|slab)?\b/i,
+      /\bgross\s*income\b/i,
+      /उत्पन्न/u,
+      /वार्षिक\s*आय/u,
+      /(?:^|\s)आय(?:\s|$)/u,
+    ],
+  },
+  {
+    category: 'disability',
+    metadataPatterns: [
+      /\bdisability\b/i,
+      /\bdisabled\b/i,
+      /\bdivyang\b/i,
+      /\bpwd\s*(category|status|percent|percentage|type|certificate)?\b/i,
+      /\bhandicap(ped)?\b/i,
+      /\bimpairment\b/i,
+      /दिव्यांग/u,
+      /अपंगत्व/u,
+      /विकलांग/u,
+    ],
+  },
+  {
+    category: 'demographic',
+    metadataPatterns: [
+      /\breligion\b/i,
+      /\bcaste\b/i,
+      /\bsub[-\s]?caste\b/i,
+      /\bapplicant\s*category\b/i,
+      /\breservation\s*category\b/i,
+      /\bsocial\s*category\b/i,
+      /धर्म/u,
+      /जाती/u,
+      /जाति/u,
+      /उपजाती/u,
+      /प्रवर्ग/u,
+      /वर्ग/u,
     ],
   },
   {
@@ -243,6 +336,11 @@ const SENSITIVE_RULES: readonly SensitiveRule[] = [
       /\bupi\s*(id|pin|handle)?\b/i,
       /\bmicr\b/i,
       /\butr\s*(number|no)?\b/i,
+      /\bbank\s*(name|branch|details|code)\b/i,
+      /बँक/u,
+      /बैंक/u,
+      /खाते\s*क्रमांक/u,
+      /खाता\s*संख्या/u,
     ],
   },
   {
@@ -318,8 +416,21 @@ export function classifySensitiveField(input: SensitiveCheckInput): SensitiveCat
 
   if (!combined.trim()) return null;
 
+  // Treat postal/mailing PIN codes (address fields) as non-sensitive unless paired with banking/payment/auth terms.
+  const isPostalPin =
+    /\b(postal|zip|address|area|mailing|delivery)\b/i.test(combined) ||
+    /पिन\s*कोड/u.test(combined) ||
+    (/\bpin\s*code\b/i.test(combined) && !/\b(atm|upi|bank|card|login|security|auth|mpin|secret|reset|one[-\s]?time)\b/i.test(combined));
+
   for (const rule of SENSITIVE_RULES) {
-    if (rule.metadataPatterns.some((pattern) => pattern.test(combined))) {
+    if (
+      rule.metadataPatterns.some((pattern) => {
+        if (isPostalPin && rule.category === 'password' && pattern.source.includes('pin')) {
+          return false;
+        }
+        return pattern.test(combined);
+      })
+    ) {
       return rule.category;
     }
   }

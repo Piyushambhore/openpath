@@ -239,8 +239,8 @@ async function main() {
 
     await sendSnap(snap);
     const stepBody = await panelPage.textContent('body');
-    if (!stepBody?.includes('Show me where') || !stepBody?.includes('1 of 8 required fields')) {
-      throw new Error('First step UI missing expected calm copy');
+    if (!stepBody?.includes('Show me where') || !stepBody?.includes(`1 of ${snap.taskGraph.counts.requiredFields} required fields`)) {
+      throw new Error(`First step UI missing expected calm copy. Required=${snap.taskGraph.counts.requiredFields}`);
     }
     await checkAndShot(panelPage, 'first-step', 320, 560);
     await checkAndShot(panelPage, 'first-step', 420, 560);

@@ -17,6 +17,9 @@ export interface UIStrings {
   readonly stepCounter: (idx: number, total: number) => string;
   readonly allDoneTitle: string;
   readonly allDoneBody: string;
+  readonly partialDoneTitle: string;
+  readonly partialDoneBody: string;
+  readonly manualReviewLabel: string;
   readonly allDoneNote: string;
   readonly reviewAllFields: string;
   readonly checkSiteNote: string;
@@ -118,6 +121,9 @@ export const UI_STRINGS: Readonly<Record<SupportedLocale, UIStrings>> = {
     stepCounter: (idx, total) => `Field ${idx} of ${total}`,
     allDoneTitle: 'All required fields look filled in',
     allDoneBody: 'Review your answers carefully on the website, then submit yourself when you are ready.',
+    partialDoneTitle: 'Visible required fields look filled in',
+    partialDoneBody: 'Some private or unsupported sections were skipped for safety. Review those directly on the website before submitting.',
+    manualReviewLabel: 'Check manually on site',
     allDoneNote: 'OpenPath never submits forms for you.',
     reviewAllFields: 'Review all fields',
     checkSiteNote: 'Check the instructions on the website for this field.',
@@ -223,6 +229,9 @@ export const UI_STRINGS: Readonly<Record<SupportedLocale, UIStrings>> = {
     stepCounter: (idx, total) => `फ़ील्ड ${idx} / ${total}`,
     allDoneTitle: 'सभी ज़रूरी फ़ील्ड भरे दिख रहे हैं',
     allDoneBody: 'वेबसाइट पर अपने उत्तर ध्यान से जांचें और तैयार होने पर स्वयं सबमिट करें।',
+    partialDoneTitle: 'दिखने वाले ज़रूरी फ़ील्ड भरे दिख रहे हैं',
+    partialDoneBody: 'सुरक्षा के लिए कुछ निजी या असमर्थित हिस्से छोड़े गए हैं। सबमिट करने से पहले उन्हें वेबसाइट पर स्वयं जांचें।',
+    manualReviewLabel: 'वेबसाइट पर स्वयं जांचें',
     allDoneNote: 'OpenPath आपकी ओर से फॉर्म सबमिट नहीं करता।',
     reviewAllFields: 'सभी फ़ील्ड देखें',
     checkSiteNote: 'इस फ़ील्ड के लिए वेबसाइट पर दिए निर्देश देखें।',
@@ -328,6 +337,9 @@ export const UI_STRINGS: Readonly<Record<SupportedLocale, UIStrings>> = {
     stepCounter: (idx, total) => `फील्ड ${idx} / ${total}`,
     allDoneTitle: 'सर्व आवश्यक फील्ड भरलेले दिसत आहेत',
     allDoneBody: 'वेबसाइटवर तुमची उत्तरे नीट तपासा आणि तयार झाल्यावर स्वतः सबमिट करा.',
+    partialDoneTitle: 'दिसणारी आवश्यक फील्ड भरलेली दिसत आहेत',
+    partialDoneBody: 'सुरक्षेसाठी काही खाजगी किंवा असमर्थित भाग वगळले आहेत. सबमिट करण्यापूर्वी ते वेबसाइटवर स्वतः तपासा.',
+    manualReviewLabel: 'वेबसाइटवर स्वतः तपासा',
     allDoneNote: 'OpenPath तुमच्या वतीने फॉर्म सबमिट करत नाही.',
     reviewAllFields: 'सर्व फील्ड पहा',
     checkSiteNote: 'या फील्डसाठी वेबसाइटवरील सूचना पहा.',

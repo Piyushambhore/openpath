@@ -15,9 +15,16 @@ export type SupportedLocale = 'en' | 'hi' | 'mr';
 export type SensitiveCategory =
   | 'password'
   | 'otp'
+  | 'captcha'
   | 'payment'
   | 'identity'
   | 'banking'
+  | 'demographic'
+  | 'income'
+  | 'disability'
+  | 'certificate'
+  | 'dob'
+  | 'guardian'
   | 'medical'
   | 'secret'
   | 'file-upload';
@@ -192,6 +199,8 @@ export interface TaskGraphCounts {
   readonly completedRequired: number;
   readonly missingRequired: number;
   readonly invalidFields: number;
+  readonly invalidRequiredFields: number;
+  readonly unknownRequiredFields: number;
   readonly blockingFields: number;
   readonly unknownFields: number;
   readonly validFields: number;
@@ -204,6 +213,8 @@ export interface TaskGraph {
   readonly firstInvalidFieldId: string | null;
   readonly orderedFieldIds: readonly string[];
   readonly dependencyEdges: readonly { readonly from: string; readonly to: string; readonly source: RuleSource }[];
+  readonly manualReviewSections: readonly string[];
+  readonly allVisibleRequiredComplete: boolean;
 }
 
 export interface OpenPathSnapshot {

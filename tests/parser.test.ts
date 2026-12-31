@@ -92,16 +92,16 @@ describe('scanDocument', () => {
     const doc = makeDom(`
       <form>
         <fieldset>
-          <legend>Applicant Category</legend>
-          <label><input type="radio" name="cat" value="a" required /> Option A</label>
-          <label><input type="radio" name="cat" value="b" /> Option B</label>
+          <legend>Preferred Session</legend>
+          <label><input type="radio" name="sessionSlot" value="am" required /> Morning</label>
+          <label><input type="radio" name="sessionSlot" value="pm" /> Afternoon</label>
         </fieldset>
       </form>
     `);
 
     const snap = scanDocument(doc, { originOverride: 'https://app.example.org' });
     expect(snap.fields).toHaveLength(1);
-    expect(snap.fields[0]?.label).toBe('Applicant Category');
+    expect(snap.fields[0]?.label).toBe('Preferred Session');
     expect(snap.fields[0]?.status).toBe('missing');
     expect(snap.fields[0]?.optionCount).toBe(2);
   });

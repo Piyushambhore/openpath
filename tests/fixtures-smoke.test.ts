@@ -22,6 +22,7 @@ const FIXTURE_FILES = [
   'international-formats.html',
   'server-errors.html',
   'nested-iframes.html',
+  'mahadbt-synthetic.html',
 ];
 
 describe('synthetic fixture smoke tests', () => {

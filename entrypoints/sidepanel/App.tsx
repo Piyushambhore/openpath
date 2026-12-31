@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { resolveSiteAdapter } from '@openpath/core/adapters';
 import {
   buildCheckpointFromSnapshot,
   reconcileCheckpointWithLiveScan,
   type ReconciledCheckpoint,
 } from '@openpath/core/checkpoint';
+import { buildLocalizedGuidance } from '@openpath/core/guidance';
 import { GLOSSARY_ENTRIES, UI_STRINGS, matchGlossaryForText } from '@openpath/core/i18n';
 import { OPENPATH_MESSAGE_NAMESPACE, validateContentEvent } from '@openpath/core/messages';
 import {
@@ -64,28 +66,6 @@ function statusIcon(status: FieldStatus): string {
     default:
       return '?';
   }
-}
-
-function buildPlainSentence(field: SafeFieldDescriptor): string {
-  const siteHint = field.evidence.find(
-    (e) =>
-      e.source === 'aria-errormessage' ||
-      e.source === 'aria-describedby' ||
-      e.source === 'inline-hint'
-  )?.text;
-
-  if (field.status === 'invalid') {
-    return siteHint ? `${field.statusReason}. ${siteHint}` : `${field.statusReason}. Check this field on the website.`;
-  }
-  if (field.status === 'missing') {
-    const kindWord = field.kind === 'select' ? 'choice' : field.kind === 'checkbox' ? 'box' : `${field.kind} field`;
-    const base = `Fill in this required ${kindWord}.`;
-    return siteHint ? `${base} ${siteHint}` : base;
-  }
-  if (field.status === 'valid') {
-    return 'This field looks filled in. You can move to the next step.';
-  }
-  return siteHint ? `Optional field. ${siteHint}` : 'Optional field — check the website if you want to fill it in.';
 }
 
 export function App() {
@@ -399,11 +379,24 @@ export function App() {
 
   const currentField = currentIndex >= 0 ? fields[currentIndex] ?? null : null;
 
-  const allRequiredDone =
+  const allVisibleRequiredComplete =
     snapshot !== null &&
     snapshot.taskGraph.counts.requiredFields > 0 &&
-    snapshot.taskGraph.counts.missingRequired === 0 &&
+    snapshot.taskGraph.counts.completedRequired === snapshot.taskGraph.counts.requiredFields &&
+    (snapshot.taskGraph.counts.invalidRequiredFields ?? 0) === 0 &&
+    (snapshot.taskGraph.counts.unknownRequiredFields ?? 0) === 0 &&
     snapshot.taskGraph.counts.invalidFields === 0;
+
+  const hasSkippedOrUnsupported =
+    snapshot !== null &&
+    (snapshot.privacy.excludedSensitiveCount > 0 ||
+      snapshot.privacy.crossOriginFrameCount > 0 ||
+      (snapshot.privacy.unsupportedWidgetCount ?? 0) > 0 ||
+      (snapshot.privacy.shadowRootCount ?? 0) > 0 ||
+      snapshot.page.authOrCaptchaDetected ||
+      (snapshot.taskGraph.manualReviewSections?.length ?? 0) > 0);
+
+  const activeAdapter = snapshot ? resolveSiteAdapter(snapshot.page.origin) : null;
 
   const filteredFields = useMemo(() => {
     const q = fieldQuery.trim().toLowerCase();
@@ -628,35 +621,34 @@ export function App() {
                   <p>{t.noFieldsFound}</p>
                 </div>
               ) : (
-                filteredFields.map((field) => (
-                  <article key={field.fieldId} className="sub-card">
-                    <div className="row-between">
-                      <h3>{cleanFieldTitle(field.label)}</h3>
-                      <span className={`status-pill status-${field.status}`}>
-                        <span aria-hidden="true">{statusIcon(field.status)}</span>
-                        {t.statusLabels[field.status]}
-                      </span>
-                    </div>
-                    <p>{buildPlainSentence(field)}</p>
-                    <div className="row-between">
-                      <span className="rule-tag">
-                        {field.ruleSource === 'site-provided'
-                          ? t.ruleSource.siteProvided
-                          : t.ruleSource.inferred}
-                      </span>
-                      <button
-                        type="button"
-                        className="btn-secondary btn-sm"
-                        onClick={() => {
-                          setCurrentFieldId(field.fieldId);
-                          void handleHighlight(field);
-                        }}
-                      >
-                        {t.showMeWhere}
-                      </button>
-                    </div>
-                  </article>
-                ))
+                filteredFields.map((field) => {
+                  const guidance = buildLocalizedGuidance(field, locale, snapshot.page.origin);
+                  return (
+                    <article key={field.fieldId} className="sub-card">
+                      <div className="row-between">
+                        <h3>{cleanFieldTitle(field.label)}</h3>
+                        <span className={`status-pill status-${field.status}`}>
+                          <span aria-hidden="true">{statusIcon(field.status)}</span>
+                          {t.statusLabels[field.status]}
+                        </span>
+                      </div>
+                      <p>{guidance.sentence}</p>
+                      <div className="row-between">
+                        <span className="rule-tag">{guidance.sourceTag}</span>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          onClick={() => {
+                            setCurrentFieldId(field.fieldId);
+                            void handleHighlight(field);
+                          }}
+                        >
+                          {t.showMeWhere}
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })
               )}
             </>
           )}
@@ -906,14 +898,26 @@ export function App() {
               )}
             </div>
 
-            {allRequiredDone ? (
-              <section className="done-card" aria-label={t.allDoneTitle}>
+            {activeAdapter && (
+              <div className="banner banner-ok" role="note">
+                {activeAdapter.referenceNotice[locale]}
+              </div>
+            )}
+
+            {allVisibleRequiredComplete ? (
+              <section className="done-card" aria-label={hasSkippedOrUnsupported ? t.partialDoneTitle : t.allDoneTitle}>
                 <span className="done-circle" aria-hidden="true">
-                  ✓
+                  {hasSkippedOrUnsupported ? '!' : '✓'}
                 </span>
-                <h2>{t.allDoneTitle}</h2>
-                <p>{t.allDoneBody}</p>
+                <h2>{hasSkippedOrUnsupported ? t.partialDoneTitle : t.allDoneTitle}</h2>
+                <p>{hasSkippedOrUnsupported ? t.partialDoneBody : t.allDoneBody}</p>
                 <p style={{ fontSize: 12 }}>{t.allDoneNote}</p>
+                {(snapshot.taskGraph.manualReviewSections?.length ?? 0) > 0 && (
+                  <p style={{ fontSize: 12 }}>
+                    <strong>{t.manualReviewLabel}:</strong>{' '}
+                    {snapshot.taskGraph.manualReviewSections.join(', ')}
+                  </p>
+                )}
                 <div className="done-actions">
                   <button type="button" className="btn-secondary" onClick={() => setView('all-fields')}>
                     {t.reviewAllFields}
@@ -930,83 +934,92 @@ export function App() {
                   {t.rescanPage}
                 </button>
               </section>
-            ) : (
-              <article className="step-hero" aria-label={cleanFieldTitle(currentField.label)}>
-                <div className="step-meta-row">
-                  <span className="step-index-label">
-                    {t.stepCounter(currentIndex + 1, fields.length)}
-                  </span>
-                  <span className={`status-pill status-${currentField.status}`}>
-                    <span aria-hidden="true">{statusIcon(currentField.status)}</span>
-                    {t.statusLabels[currentField.status]}
-                  </span>
-                </div>
+            ) : (() => {
+              const guidance = buildLocalizedGuidance(currentField, locale, snapshot.page.origin);
+              return (
+                <article className="step-hero" aria-label={cleanFieldTitle(currentField.label)}>
+                  <div className="step-meta-row">
+                    <span className="step-index-label">
+                      {t.stepCounter(currentIndex + 1, fields.length)}
+                    </span>
+                    <span className={`status-pill status-${currentField.status}`}>
+                      <span aria-hidden="true">{statusIcon(currentField.status)}</span>
+                      {t.statusLabels[currentField.status]}
+                    </span>
+                  </div>
 
-                <h2 className="field-heading">{cleanFieldTitle(currentField.label)}</h2>
-                <p className="field-sentence">{buildPlainSentence(currentField)}</p>
+                  <h2 className="field-heading">{cleanFieldTitle(currentField.label)}</h2>
+                  <p className="field-sentence">{guidance.sentence}</p>
 
-                {currentField.uncertaintyNotes.length > 0 && (
-                  <p className="caution-line">{currentField.uncertaintyNotes[0]}</p>
-                )}
+                  {guidance.exampleNote && (
+                    <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                      {guidance.exampleNote}
+                    </p>
+                  )}
 
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => void handleHighlight(currentField)}
-                >
-                  {t.showMeWhere}
-                </button>
+                  {guidance.localizedCaution && (
+                    <p className="caution-line">{guidance.localizedCaution}</p>
+                  )}
 
-                <div className="nav-row">
                   <button
                     type="button"
-                    className="btn-ghost"
-                    onClick={goBack}
-                    disabled={currentIndex <= 0}
+                    className="btn-primary"
+                    onClick={() => void handleHighlight(currentField)}
                   >
-                    ‹ {t.backStep}
+                    {t.showMeWhere}
                   </button>
 
-                  {isSpeaking ? (
-                    <button type="button" className="btn-ghost" onClick={handleStopSpeech}>
-                      {t.stopSpeech}
-                    </button>
-                  ) : speechAvailable ? (
+                  <div className="nav-row">
                     <button
                       type="button"
                       className="btn-ghost"
-                      onClick={() =>
-                        handleReadAloud(
-                          `${cleanFieldTitle(currentField.label)}. ${buildPlainSentence(currentField)}`
-                        )
-                      }
+                      onClick={goBack}
+                      disabled={currentIndex <= 0}
                     >
-                      {t.readAloud}
+                      ‹ {t.backStep}
                     </button>
-                  ) : null}
 
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick={goNext}
-                    disabled={currentIndex >= fields.length - 1}
-                  >
-                    {t.nextStep} ›
-                  </button>
-                </div>
+                    {isSpeaking ? (
+                      <button type="button" className="btn-ghost" onClick={handleStopSpeech}>
+                        {t.stopSpeech}
+                      </button>
+                    ) : speechAvailable ? (
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() =>
+                          handleReadAloud(
+                            `${cleanFieldTitle(currentField.label)}. ${guidance.sentence}`
+                          )
+                        }
+                      >
+                        {t.readAloud}
+                      </button>
+                    ) : null}
 
-                {hasHighlight && (
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    style={{ alignSelf: 'center', fontSize: 12 }}
-                    onClick={() => void handleClearHighlight()}
-                  >
-                    {t.clearHighlight}
-                  </button>
-                )}
-              </article>
-            )}
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={goNext}
+                      disabled={currentIndex >= fields.length - 1}
+                    >
+                      {t.nextStep} ›
+                    </button>
+                  </div>
+
+                  {hasHighlight && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ alignSelf: 'center', fontSize: 12 }}
+                      onClick={() => void handleClearHighlight()}
+                    >
+                      {t.clearHighlight}
+                    </button>
+                  )}
+                </article>
+              );
+            })()}
 
             {(snapshot.privacy.excludedSensitiveCount > 0 ||
               (snapshot.privacy.unsupportedWidgetCount ?? 0) > 0) && (
