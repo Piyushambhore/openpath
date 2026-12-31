@@ -1,0 +1,155 @@
+name: Edge Add-ons release
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Verify package and print v1.1 API calls without mutating Edge Add-ons
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: edge-c8717063-e5a8-4ed3-be25-0357cc9e5560
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    if: github.repository == 'Piyushambhore/openpath'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      is_release_tag: ${{ steps.meta.outputs.is_release_tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Determine version and verify tag is new and on main
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          last_published="${{ vars.EDGE_LAST_PUBLISHED_VERSION }}"
+          [[ -n "$last_published" ]] || last_published="0.2.3"
+          pkg_ver="$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")"
+          echo "version=$pkg_ver" >> "$GITHUB_OUTPUT"
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/v* ]]; then
+            tag_name="${{ github.ref_name }}"
+            [[ "$tag_name" == "v$pkg_ver" ]] || { echo "Tag $tag_name does not match package.json $pkg_ver"; exit 1; }
+            git fetch origin main --depth=200
+            git merge-base --is-ancestor HEAD origin/main
+            if node --input-type=module -e "import {assertNewerVersion} from './scripts/edge-publish.mjs'; assertNewerVersion('$pkg_ver','$last_published')"; then
+              echo "is_release_tag=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Skipping publish for historical/non-newer tag $tag_name (<= $last_published)."
+              echo "is_release_tag=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "is_release_tag=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install dependencies cleanly
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck and unit tests (incl. Edge v1.1 mock tests)
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build MV3 extension bundle and package root-manifest ZIP
+        run: |
+          set -euo pipefail
+          npm run build
+          mkdir -p dist/edge
+          python3 - <<'PY'
+          import json, zipfile, hashlib
+          from pathlib import Path
+
+          pkg = json.loads(Path("package.json").read_text(encoding="utf-8"))
+          ver = pkg["version"]
+          src = Path(".output/chrome-mv3")
+          out_zip = Path(f"dist/edge/openpath-{ver}-edge-mv3.zip")
+          with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for f in sorted(src.rglob("*")):
+                  if not f.is_file():
+                      continue
+                  rel = f.relative_to(src).as_posix()
+                  if "node_modules" in rel or rel.endswith(".map") or rel.endswith(".ts"):
+                      raise SystemExit(f"Forbidden file in release ZIP: {rel}")
+                  zf.write(f, rel)
+          with zipfile.ZipFile(out_zip, "r") as zf:
+              assert "manifest.json" in zf.namelist(), "manifest.json must be at ZIP root"
+          digest = hashlib.sha256(out_zip.read_bytes()).hexdigest()
+          Path(f"dist/edge/SHA256SUMS-{ver}.txt").write_text(f"{digest}  {out_zip.name}\n", encoding="utf-8")
+          print(f"ZIP ready: {out_zip} sha256={digest}")
+          PY
+          node scripts/edge-publish.mjs \
+            --mode verify \
+            --zip "dist/edge/openpath-${{ steps.meta.outputs.version }}-edge-mv3.zip" \
+            --manifest .output/chrome-mv3/manifest.json \
+            --version "${{ steps.meta.outputs.version }}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: edge-mv3-${{ steps.meta.outputs.version }}
+          path: |
+            dist/edge/*.zip
+            dist/edge/SHA256SUMS-*.txt
+            .output/chrome-mv3/manifest.json
+
+  publish-edge:
+    if: >-
+      github.repository == 'Piyushambhore/openpath' &&
+      (
+        (github.event_name == 'push' && needs.build-and-verify.outputs.is_release_tag == 'true') ||
+        (github.event_name == 'workflow_dispatch' && inputs.dry_run == false)
+      ) &&
+      vars.EDGE_PUBLISH_ENABLED == 'true'
+    needs: [build-and-verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: edge-addons-production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: edge-mv3-${{ needs.build-and-verify.outputs.version }}
+          path: release
+
+      - name: Upload and submit via Edge Add-ons REST API v1.1
+        env:
+          EDGE_PUBLISH_ENABLED: ${{ vars.EDGE_PUBLISH_ENABLED }}
+          EDGE_COMMIT_SUBMISSION: ${{ vars.EDGE_COMMIT_SUBMISSION }}
+          EDGE_LAST_PUBLISHED_VERSION: ${{ vars.EDGE_LAST_PUBLISHED_VERSION }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+        run: |
+          node scripts/edge-publish.mjs \
+            --mode publish \
+            --zip "release/openpath-${{ needs.build-and-verify.outputs.version }}-edge-mv3.zip" \
+            --manifest release/manifest.json \
+            --version "${{ needs.build-and-verify.outputs.version }}" \
+            --product-id "c8717063-e5a8-4ed3-be25-0357cc9e5560" \
+            --notes "OpenPath v${{ needs.build-and-verify.outputs.version }} automated update."
