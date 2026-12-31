@@ -74,6 +74,9 @@ function assertManifestMinimal() {
   if (hostPerms.length > 0 || contentScripts.length > 0) {
     throw new Error('Expected zero host_permissions and zero declarative content_scripts');
   }
+  if (manifest.web_accessible_resources && manifest.web_accessible_resources.length > 0) {
+    throw new Error('Expected zero web_accessible_resources (privacy fingerprinting guard)');
+  }
   console.log('PASS manifest minimal:', { version: manifest.version, permissions: perms });
 }
 

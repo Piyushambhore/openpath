@@ -17,7 +17,14 @@ import {
   type SafeFieldDescriptor,
   type SupportedLocale,
 } from '@openpath/core/schema';
-import { isSpeechSupported, speakSafeText, stopSpeech } from '@openpath/core/speech';
+import {
+  isSpeechSupported,
+  pauseSpeech,
+  restartSpeech,
+  resumeSpeech,
+  speakSafeText,
+  stopSpeech,
+} from '@openpath/core/speech';
 import {
   deleteCheckpoint,
   loadCheckpoint,
@@ -83,6 +90,8 @@ export function App() {
   const [announcement, setAnnouncement] = useState('');
   const [hasHighlight, setHasHighlight] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [speechRate, setSpeechRate] = useState<number>(0.95);
   const [speechNotice, setSpeechNotice] = useState<string | null>(null);
 
   const [checkpointSettings, setCheckpointSettings] = useState<CheckpointSettings>({
@@ -315,7 +324,14 @@ export function App() {
   const handleReadAloud = useCallback(
     (text: string) => {
       setSpeechNotice(null);
-      const res = speakSafeText(text, locale);
+      setIsPaused(false);
+      const res = speakSafeText(text, locale, {
+        rate: speechRate,
+        onEnd: () => {
+          setIsSpeaking(false);
+          setIsPaused(false);
+        },
+      });
       if (!res.started) {
         setIsSpeaking(false);
         setSpeechNotice(res.reason || t.speechUnsupported);
@@ -326,14 +342,35 @@ export function App() {
         setSpeechNotice(`${t.speechFallbackNotice}: ${res.usedLang}`);
       }
     },
-    [locale, t.speechFallbackNotice, t.speechUnsupported]
+    [locale, speechRate, t.speechFallbackNotice, t.speechUnsupported]
   );
 
   const handleStopSpeech = useCallback(() => {
     stopSpeech();
     setIsSpeaking(false);
+    setIsPaused(false);
     setSpeechNotice(null);
   }, []);
+
+  const handleTogglePause = useCallback(() => {
+    if (isPaused) {
+      if (resumeSpeech()) setIsPaused(false);
+    } else if (pauseSpeech()) {
+      setIsPaused(true);
+    }
+  }, [isPaused]);
+
+  const handleRestartSpeech = useCallback(() => {
+    setIsPaused(false);
+    const res = restartSpeech({
+      rate: speechRate,
+      onEnd: () => {
+        setIsSpeaking(false);
+        setIsPaused(false);
+      },
+    });
+    if (res.started) setIsSpeaking(true);
+  }, [speechRate]);
 
   const handleToggleCheckpointOptIn = async (checked: boolean) => {
     const next: CheckpointSettings = { ...checkpointSettings, optInEnabled: checked };
@@ -788,6 +825,24 @@ export function App() {
                 </button>
               ))}
             </div>
+            {speechAvailable && (
+              <div style={{ marginTop: 12 }}>
+                <h3>{t.readAloud}</h3>
+                <div className="filter-row">
+                  {([0.8, 0.95, 1.25] as const).map((rate) => (
+                    <button
+                      key={rate}
+                      type="button"
+                      className="filter-chip"
+                      aria-pressed={speechRate === rate}
+                      onClick={() => setSpeechRate(rate)}
+                    >
+                      {rate === 0.8 ? '0.8×' : rate === 0.95 ? '1×' : '1.25×'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </article>
         </section>
       );
@@ -936,6 +991,9 @@ export function App() {
               </section>
             ) : (() => {
               const guidance = buildLocalizedGuidance(currentField, locale, snapshot.page.origin);
+              const stepTerms = matchGlossaryForText(
+                `${currentField.label} ${currentField.evidence.map((e) => e.text).join(' ')}`
+              );
               return (
                 <article className="step-hero" aria-label={cleanFieldTitle(currentField.label)}>
                   <div className="step-meta-row">
@@ -961,6 +1019,20 @@ export function App() {
                     <p className="caution-line">{guidance.localizedCaution}</p>
                   )}
 
+                  {stepTerms.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ alignSelf: 'flex-start', paddingLeft: 0, fontSize: 12.5, color: 'var(--primary)' }}
+                      onClick={() => {
+                        setGlossaryQuery(stepTerms[0]!.term[locale]);
+                        setView('glossary');
+                      }}
+                    >
+                      ? {stepTerms[0]!.term[locale]}
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     className="btn-primary"
@@ -980,9 +1052,17 @@ export function App() {
                     </button>
 
                     {isSpeaking ? (
-                      <button type="button" className="btn-ghost" onClick={handleStopSpeech}>
-                        {t.stopSpeech}
-                      </button>
+                      <div className="topbar-controls">
+                        <button type="button" className="btn-ghost" onClick={handleTogglePause}>
+                          {isPaused ? 'Resume' : 'Pause'}
+                        </button>
+                        <button type="button" className="btn-ghost" onClick={handleRestartSpeech} aria-label="Restart read aloud" title="Restart">
+                          ↺
+                        </button>
+                        <button type="button" className="btn-ghost" onClick={handleStopSpeech}>
+                          {t.stopSpeech}
+                        </button>
+                      </div>
                     ) : speechAvailable ? (
                       <button
                         type="button"

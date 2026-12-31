@@ -224,17 +224,20 @@ export class OpenPathDomController {
       }
       #${OVERLAY_ID} {
         position: fixed;
-        bottom: 16px;
-        right: 16px;
+        bottom: 12px;
+        right: 12px;
+        left: auto;
         z-index: 2147483647;
         background: #0b4f57;
         color: #ffffff;
-        font: 600 13px/1.3 system-ui, -apple-system, sans-serif;
-        padding: 8px 14px;
-        border-radius: 999px;
+        font: 600 12.5px/1.35 system-ui, -apple-system, sans-serif;
+        padding: 8px 13px;
+        border-radius: 12px;
         box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
         pointer-events: none;
-        max-width: 280px;
+        max-width: min(280px, calc(100vw - 24px));
+        overflow-wrap: anywhere;
+        text-align: left;
       }
       @media (forced-colors: active) {
         [${HIGHLIGHT_ATTR}="true"] {

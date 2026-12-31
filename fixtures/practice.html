@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Practice Form (First-Time Onboarding Fixture)</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header>
+      <a href="./index.html">← All OpenPath fixtures</a>
+      <h1>Practice Form (Safe Sandbox)</h1>
+      <p>Try OpenPath safely on 3 pretend fields. Nothing is saved or sent anywhere.</p>
+    </header>
+    <main>
+      <form class="card" novalidate onsubmit="event.preventDefault(); document.getElementById('p-done').textContent='Practice complete — nothing was sent.';">
+        <fieldset>
+          <legend>Quick Practice</legend>
+          <div class="field">
+            <label for="pr-name">Pretend Name *</label>
+            <input id="pr-name" name="pretendName" type="text" required />
+            <span class="hint">Try typing any fake name, like Sam Test.</span>
+          </div>
+          <div class="field">
+            <label for="pr-email">Pretend Email *</label>
+            <input id="pr-email" name="pretendEmail" type="email" required />
+            <span class="hint">Try name@example.com.</span>
+          </div>
+          <div class="field">
+            <label for="pr-slot">Preferred Time Slot</label>
+            <select id="pr-slot" name="timeSlot">
+              <option value="">-- Optional --</option>
+              <option value="morning">Morning</option>
+              <option value="afternoon">Afternoon</option>
+            </select>
+          </div>
+        </fieldset>
+        <button type="submit">Finish Practice</button>
+        <p id="p-done" class="hint" role="status"></p>
+      </form>
+    </main>
+  </body>
+</html>

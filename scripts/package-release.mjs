@@ -51,6 +51,39 @@ function zipDirWithRootManifest(sourceDir, outZipPath) {
   if (!entries.includes('manifest.json')) {
     throw new Error(`ZIP verification failed: manifest.json not at root in ${outZipPath}. Entries: ${entries.join(', ')}`);
   }
+
+  // Verify zero web_accessible_resources (privacy fingerprinting prevention) and every referenced asset exists in ZIP.
+  const manifest = JSON.parse(readFileSync(path.join(sourceDir, 'manifest.json'), 'utf8'));
+  if (manifest.web_accessible_resources && manifest.web_accessible_resources.length > 0) {
+    throw new Error(`Privacy check failed: unexpected web_accessible_resources in ${sourceDir}/manifest.json`);
+  }
+  const requiredAssets = new Set(['manifest.json', 'openpath-content.js']);
+  for (const iconPath of Object.values(manifest.icons ?? {})) {
+    requiredAssets.add(String(iconPath).replace(/\\/g, '/'));
+  }
+  if (manifest.side_panel?.default_path) requiredAssets.add(manifest.side_panel.default_path);
+  if (manifest.sidebar_action?.default_panel) requiredAssets.add(manifest.sidebar_action.default_panel);
+  if (manifest.background?.service_worker) requiredAssets.add(manifest.background.service_worker);
+  for (const bgScript of manifest.background?.scripts ?? []) requiredAssets.add(bgScript);
+
+  // Also parse script/link references inside sidepanel.html.
+  const panelPath = path.join(sourceDir, 'sidepanel.html');
+  if (existsSync(panelPath)) {
+    const html = readFileSync(panelPath, 'utf8');
+    for (const m of html.matchAll(/(?:src|href)=["']\/?([^"']+)["']/g)) {
+      const asset = m[1];
+      if (!asset.startsWith('http://') && !asset.startsWith('https://')) {
+        requiredAssets.add(asset.replace(/^\.\//, ''));
+      }
+    }
+  }
+
+  for (const reqAsset of requiredAssets) {
+    if (!entries.includes(reqAsset)) {
+      throw new Error(`Missing referenced bundle asset in ZIP (${outZipPath}): ${reqAsset}`);
+    }
+  }
+
   for (const e of entries) {
     if (e.includes('node_modules') || e.endsWith('.map') || e.endsWith('.ts')) {
       throw new Error(`Unexpected file in release zip: ${e}`);

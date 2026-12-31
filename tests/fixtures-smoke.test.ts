@@ -23,6 +23,10 @@ const FIXTURE_FILES = [
   'server-errors.html',
   'nested-iframes.html',
   'mahadbt-synthetic.html',
+  'practice.html',
+  'public-services.html',
+  'checkout-dummy.html',
+  'no-form.html',
 ];
 
 describe('synthetic fixture smoke tests', () => {

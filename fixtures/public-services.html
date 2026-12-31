@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Public Library Card Renewal (Synthetic Civic Fixture)</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header>
+      <a href="./index.html">← All OpenPath fixtures</a>
+      <h1>Public Library Card Renewal</h1>
+      <p>Synthetic public-service workflow fixture — zero real personal data.</p>
+    </header>
+    <main>
+      <form class="card" novalidate onsubmit="event.preventDefault();">
+        <fieldset>
+          <legend>Member Details</legend>
+          <div class="field">
+            <label for="lib-name">Member Full Name *</label>
+            <input id="lib-name" name="memberName" type="text" required />
+          </div>
+          <div class="field">
+            <label for="lib-branch">Home Library Branch *</label>
+            <select id="lib-branch" name="libraryBranch" required>
+              <option value="">-- Select branch --</option>
+              <option value="central">Central Branch</option>
+              <option value="north">Northside Branch</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="lib-pin">Postal / PIN Code *</label>
+            <input id="lib-pin" name="postalCode" type="text" pattern="[0-9]{6}" inputmode="numeric" required />
+            <span class="hint">6-digit delivery code (for example 400001).</span>
+          </div>
+          <label class="inline-label">
+            <input id="lib-rules" name="acceptRules" type="checkbox" required />
+            I agree to return borrowed books on time.
+          </label>
+        </fieldset>
+        <button type="submit">Renew Card</button>
+      </form>
+    </main>
+  </body>
+</html>
