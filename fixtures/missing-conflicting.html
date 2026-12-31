@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Missing &amp; Conflicting Labels (Synthetic Fixture)</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header>
+      <a href="./index.html">← All OpenPath fixtures</a>
+      <h1>Missing &amp; Conflicting Labels</h1>
+      <p>Synthetic edge-case fixture: OpenPath must surface uncertainty honestly.</p>
+    </header>
+    <main>
+      <form class="card" novalidate onsubmit="event.preventDefault();">
+        <fieldset>
+          <legend>Ambiguous Controls</legend>
+          <div class="field">
+            <input name="mystery" type="text" />
+            <span class="hint">No label element attached to this input.</span>
+          </div>
+          <div class="field">
+            <input name="placeholderOnly" type="text" placeholder="Enter reference code" required />
+          </div>
+          <div class="field">
+            <label for="dup-id">First Label</label>
+            <input id="dup-id" name="dup1" type="text" required />
+          </div>
+          <div class="field">
+            <label for="dup-id">Second Label (Duplicate ID)</label>
+            <input id="dup-id" name="dup2" type="text" />
+          </div>
+          <div class="field">
+            <label for="conflict-aria">Visible Label Says City</label>
+            <input id="conflict-aria" name="conflictField" type="text" aria-label="ARIA Label Says Country" />
+          </div>
+          <div class="field">
+            <label for="conflict-req">Nickname (Optional)</label>
+            <input id="conflict-req" name="nickname" type="text" required />
+            <span class="hint">HTML marks required while visible text says optional.</span>
+          </div>
+        </fieldset>
+        <button type="submit">Check</button>
+      </form>
+    </main>
+  </body>
+</html>

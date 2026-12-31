@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+.output/
+.wxt/
+dist/
+dist-firefox/
+
+# Test & verification artifacts
+coverage/
+tmp/
+.verify-profile/
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.*

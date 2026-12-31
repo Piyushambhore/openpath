@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hall Booking Request (Synthetic Fixture)</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header>
+      <a href="./index.html">← All OpenPath fixtures</a>
+      <h1>Community Hall Booking</h1>
+      <p>Synthetic fixture — no real booking or payment occurs.</p>
+    </header>
+    <main>
+      <form class="card" novalidate onsubmit="event.preventDefault();">
+        <fieldset>
+          <legend>Booking Dates &amp; Guests</legend>
+          <div class="field">
+            <label for="checkin">Event Date</label>
+            <input id="checkin" name="eventDate" type="date" required />
+          </div>
+          <div class="field">
+            <label for="guests">Expected Guests</label>
+            <input id="guests" name="guestCount" type="number" min="1" max="250" required />
+            <span class="hint">Allowed capacity: 1 to 250 guests.</span>
+          </div>
+          <div class="field">
+            <label for="organizer">Organizer Name</label>
+            <input id="organizer" name="organizerName" type="text" required />
+          </div>
+          <div class="field">
+            <label for="notes">Accessibility Requirements (Optional)</label>
+            <textarea id="notes" name="accessibilityNotes"></textarea>
+          </div>
+        </fieldset>
+        <button type="submit">Review Booking</button>
+      </form>
+    </main>
+  </body>
+</html>

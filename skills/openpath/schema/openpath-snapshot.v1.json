@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openpath.local/schemas/openpath-snapshot.v1.json",
+  "title": "OpenPath Safe Form Snapshot v1",
+  "description": "Value-free, deterministic metadata snapshot of visible, enabled, non-sensitive form fields.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "scannedAt", "page", "fields", "taskGraph", "privacy"],
+  "properties": {
+    "schemaVersion": {
+      "const": "openpath.snapshot.v1"
+    },
+    "scannedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "pageTitle",
+        "documentLang",
+        "formFingerprint",
+        "formCount",
+        "sessionExpiredDetected",
+        "authOrCaptchaDetected",
+        "hasCrossOriginFrames",
+        "hasSubmitControl"
+      ],
+      "properties": {
+        "origin": { "type": "string", "minLength": 4, "maxLength": 255 },
+        "pageTitle": { "type": "string", "maxLength": 120 },
+        "documentLang": { "type": "string", "maxLength": 16 },
+        "formFingerprint": { "type": "string", "pattern": "^fp_[a-f0-9]{16}$" },
+        "formCount": { "type": "integer", "minimum": 0 },
+        "sessionExpiredDetected": { "type": "boolean" },
+        "sessionExpiredEvidence": { "type": "string", "maxLength": 240 },
+        "authOrCaptchaDetected": { "type": "boolean" },
+        "hasCrossOriginFrames": { "type": "boolean" },
+        "hasSubmitControl": { "type": "boolean" }
+      }
+    },
+    "fields": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fieldId",
+          "formIndex",
+          "order",
+          "label",
+          "labelUncertain",
+          "uncertaintyNotes",
+          "kind",
+          "section",
+          "constraints",
+          "status",
+          "statusReason",
+          "hasValue",
+          "evidence",
+          "ruleSource",
+          "dependsOn",
+          "runtimeKey",
+          "untrustedInstructionFlag"
+        ],
+        "properties": {
+          "fieldId": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "groupKey": { "type": "string", "maxLength": 120 },
+          "formIndex": { "type": "integer", "minimum": 0 },
+          "order": { "type": "integer", "minimum": 0 },
+          "label": { "type": "string", "maxLength": 280 },
+          "labelUncertain": { "type": "boolean" },
+          "uncertaintyNotes": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 280 }
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text", "email", "tel", "url", "number", "date", "time",
+              "datetime-local", "month", "week", "textarea", "select",
+              "radio", "checkbox", "range", "color", "search", "unknown"
+            ]
+          },
+          "section": { "type": "string", "maxLength": 120 },
+          "optionCount": { "type": "integer", "minimum": 0 },
+          "constraints": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["required", "requiredSource", "hasPattern"],
+            "properties": {
+              "required": { "type": "boolean" },
+              "requiredSource": { "enum": ["site-provided", "inferred", "none"] },
+              "minLength": { "type": "integer", "minimum": 0 },
+              "maxLength": { "type": "integer", "minimum": 0 },
+              "min": { "type": "string", "maxLength": 64 },
+              "max": { "type": "string", "maxLength": 64 },
+              "step": { "type": "string", "maxLength": 64 },
+              "hasPattern": { "type": "boolean" },
+              "inputMode": { "type": "string", "maxLength": 32 },
+              "formatHint": { "type": "string", "maxLength": 160 }
+            }
+          },
+          "status": { "enum": ["valid", "missing", "invalid", "unknown"] },
+          "statusReason": { "type": "string", "maxLength": 200 },
+          "hasValue": { "type": "boolean" },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["text", "source", "ruleSource"],
+              "properties": {
+                "text": { "type": "string", "maxLength": 280 },
+                "source": {
+                  "enum": [
+                    "label", "aria-label", "aria-labelledby", "fieldset-legend",
+                    "aria-describedby", "inline-hint", "section-heading",
+                    "constraint", "placeholder", "none"
+                  ]
+                },
+                "ruleSource": { "enum": ["site-provided", "inferred"] }
+              }
+            }
+          },
+          "ruleSource": { "enum": ["site-provided", "inferred"] },
+          "dependsOn": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 120 }
+          },
+          "repeatGroupKey": { "type": "string", "maxLength": 64 },
+          "repeatIndex": { "type": "integer", "minimum": 1 },
+          "runtimeKey": { "type": "string", "pattern": "^op-\\d+-[a-f0-9]{8}$" },
+          "untrustedInstructionFlag": { "type": "boolean" }
+        }
+      }
+    },
+    "taskGraph": {
+      "type": "object",
+      "required": ["steps", "counts", "nextRequiredFieldId", "firstInvalidFieldId", "orderedFieldIds", "dependencyEdges"],
+      "properties": {
+        "steps": { "type": "array" },
+        "counts": {
+          "type": "object",
+          "required": [
+            "totalFields", "requiredFields", "optionalFields",
+            "completedRequired", "missingRequired", "invalidFields",
+            "unknownFields", "validFields"
+          ]
+        },
+        "nextRequiredFieldId": { "type": ["string", "null"] },
+        "firstInvalidFieldId": { "type": ["string", "null"] },
+        "orderedFieldIds": { "type": "array", "items": { "type": "string" } },
+        "dependencyEdges": { "type": "array" }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "valuesCaptured",
+        "excludedHiddenCount",
+        "excludedDisabledCount",
+        "excludedSensitiveCount",
+        "excludedByCategory",
+        "crossOriginFrameCount",
+        "untrustedInstructionWarnings"
+      ],
+      "properties": {
+        "valuesCaptured": { "const": false },
+        "excludedHiddenCount": { "type": "integer", "minimum": 0 },
+        "excludedDisabledCount": { "type": "integer", "minimum": 0 },
+        "excludedSensitiveCount": { "type": "integer", "minimum": 0 },
+        "excludedByCategory": { "type": "object" },
+        "crossOriginFrameCount": { "type": "integer", "minimum": 0 },
+        "untrustedInstructionWarnings": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

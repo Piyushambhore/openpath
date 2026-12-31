@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Postal Address Form (Synthetic Fixture)</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header>
+      <a href="./index.html">← All OpenPath fixtures</a>
+      <h1>Postal Address</h1>
+      <p>Synthetic fixture — use fake address values only.</p>
+    </header>
+    <main>
+      <form class="card" novalidate onsubmit="event.preventDefault();">
+        <fieldset>
+          <legend>Mailing Address</legend>
+          <div class="field">
+            <label for="addr-line1">Street Address Line 1</label>
+            <input id="addr-line1" name="street1" type="text" required />
+          </div>
+          <div class="field">
+            <label for="addr-city">City / Town</label>
+            <input id="addr-city" name="city" type="text" required />
+          </div>
+          <div class="field">
+            <label for="addr-state">State / Province</label>
+            <input id="addr-state" name="state" type="text" required />
+          </div>
+          <div class="field">
+            <label for="pin">Postal / PIN code</label>
+            <input id="pin" name="postalCode" type="text" pattern="[0-9]{6}" inputmode="numeric" required aria-describedby="pin-hint" />
+            <span id="pin-hint" class="hint">6-digit postal code (for example 411001).</span>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Address Type</legend>
+          <label class="inline-label"><input type="radio" name="addrType" value="home" required /> Home</label>
+          <label class="inline-label"><input type="radio" name="addrType" value="hostel" /> Hostel / Campus</label>
+        </fieldset>
+        <button type="submit">Save Address</button>
+      </form>
+    </main>
+  </body>
+</html>

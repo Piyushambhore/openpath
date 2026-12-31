@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="mr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Multilingual Citizen Form (Synthetic Fixture)</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header>
+      <a href="./index.html">← All OpenPath fixtures</a>
+      <h1>Multilingual Labels (EN / HI / MR)</h1>
+      <p>Synthetic fixture testing Devanagari labels and glossary matching.</p>
+    </header>
+    <main>
+      <form class="card" novalidate onsubmit="event.preventDefault();">
+        <fieldset>
+          <legend>मूलभूत माहिती / मूलभूत जानकारी</legend>
+          <div class="field">
+            <label for="mr-name">पूर्ण नाव (Full Name) *</label>
+            <input id="mr-name" name="fullName" type="text" required />
+          </div>
+          <div class="field">
+            <label for="hi-domicile">अधिवास राज्य (Domicile State)</label>
+            <input id="hi-domicile" name="domicileState" type="text" aria-describedby="dom-note" />
+            <span id="dom-note" class="hint">अधिवास प्रमाणपत्र आणि स्व-सत्यापित प्रत तपासा.</span>
+          </div>
+          <div class="field">
+            <label for="nominee">नामांकित व्यक्तीचे नाव (Nominee Name)</label>
+            <input id="nominee" name="nomineeName" type="text" />
+          </div>
+          <div class="field">
+            <label for="ml-pin">पिन कोड (PIN Code) आवश्यक</label>
+            <input id="ml-pin" name="pinCode" type="text" pattern="[0-9]{6}" />
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>घोषणापत्र / Declaration</legend>
+          <label class="inline-label">
+            <input id="ml-decl" name="declaration" type="checkbox" required />
+            वरील माहिती सत्य आहे (I confirm the details above are true).
+          </label>
+        </fieldset>
+        <button type="submit">Continue</button>
+      </form>
+    </main>
+  </body>
+</html>

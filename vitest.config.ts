@@ -1,0 +1,16 @@
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    environment: 'jsdom',
+    globals: true,
+    include: ['tests/**/*.test.ts'],
+    clearMocks: true,
+    restoreMocks: true,
+  },
+  resolve: {
+    alias: {
+      '@openpath': new URL('./src', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'),
+    },
+  },
+});

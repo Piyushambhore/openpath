@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Junior Engineer Job Application (Synthetic Fixture)</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header>
+      <a href="./index.html">← All OpenPath fixtures</a>
+      <h1>Job Application</h1>
+      <p>Synthetic fixture — do not enter real personal information.</p>
+    </header>
+    <main>
+      <form class="card" novalidate onsubmit="event.preventDefault();">
+        <fieldset>
+          <legend>Candidate Information</legend>
+          <div class="field">
+            <label for="cand-name">Full Name</label>
+            <input id="cand-name" name="candidateName" type="text" required />
+          </div>
+          <div class="field">
+            <label for="cand-email">Email Address</label>
+            <input id="cand-email" name="candidateEmail" type="email" required value="not-an-email" />
+            <span class="hint">Must be a valid email address.</span>
+          </div>
+          <div class="field">
+            <label for="cand-phone">Phone Number</label>
+            <input id="cand-phone" name="candidatePhone" type="tel" />
+          </div>
+          <div class="field">
+            <label for="portfolio">Portfolio URL</label>
+            <input id="portfolio" name="portfolioUrl" type="url" aria-describedby="url-hint" />
+            <span id="url-hint" class="hint">Optional link starting with https://</span>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Work Preferences</legend>
+          <div class="field">
+            <label for="role">Preferred Role</label>
+            <select id="role" name="role" required>
+              <option value="">Choose a role</option>
+              <option value="frontend">Frontend Engineer</option>
+              <option value="a11y">Accessibility Specialist</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="summary">Short Experience Summary</label>
+            <textarea id="summary" name="summary" maxlength="500" minlength="20" required></textarea>
+            <span class="hint">Minimum 20 characters, maximum 500 characters.</span>
+          </div>
+        </fieldset>
+        <button type="submit">Submit Application</button>
+      </form>
+    </main>
+  </body>
+</html>

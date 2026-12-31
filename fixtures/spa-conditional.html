@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SPA Conditional &amp; Dynamic Form (Synthetic Fixture)</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header>
+      <a href="./index.html">← All OpenPath fixtures</a>
+      <h1>SPA / Conditional Form</h1>
+      <p>Synthetic fixture testing debounced MutationObserver updates, dependencies, and repeated rows.</p>
+    </header>
+    <main>
+      <form class="card" id="spa-form" novalidate onsubmit="event.preventDefault();">
+        <fieldset>
+          <legend>Enrollment Details</legend>
+          <div class="field">
+            <label for="applicant-type">Applicant Type</label>
+            <select id="applicant-type" name="applicantType" aria-controls="transfer-box" required>
+              <option value="">Select type</option>
+              <option value="new">New Applicant</option>
+              <option value="transfer">Transfer Applicant</option>
+            </select>
+          </div>
+          <div id="transfer-box" data-visible-when="applicant-type=transfer" hidden>
+            <div class="field">
+              <label for="prev-college">Previous College Name</label>
+              <input id="prev-college" name="previousCollege" type="text" required />
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>References</legend>
+          <div id="refs-container">
+            <div class="repeat-item" data-repeat-group="reference" data-repeat-index="1">
+              <div class="field">
+                <label for="ref-name-1">Reference Name</label>
+                <input id="ref-name-1" name="refName1" type="text" required />
+              </div>
+            </div>
+          </div>
+          <button type="button" class="secondary" id="add-ref-btn">+ Add another reference</button>
+        </fieldset>
+
+        <button type="submit">Finish</button>
+      </form>
+    </main>
+    <script>
+      const select = document.getElementById('applicant-type');
+      const box = document.getElementById('transfer-box');
+      select.addEventListener('change', () => {
+        box.hidden = select.value !== 'transfer';
+      });
+      let refCount = 1;
+      document.getElementById('add-ref-btn').addEventListener('click', () => {
+        refCount += 1;
+        const wrap = document.createElement('div');
+        wrap.className = 'repeat-item';
+        wrap.setAttribute('data-repeat-group', 'reference');
+        wrap.setAttribute('data-repeat-index', String(refCount));
+        wrap.innerHTML = `<div class="field"><label for="ref-name-${refCount}">Reference Name</label><input id="ref-name-${refCount}" name="refName${refCount}" type="text" required /></div>`;
+        document.getElementById('refs-container').appendChild(wrap);
+      });
+    </script>
+  </body>
+</html>
