@@ -26,15 +26,29 @@ export const EXPECTED_PRODUCT_ID = 'c8717063-e5a8-4ed3-be25-0357cc9e5560';
 export const ALLOWED_MV3_PERMISSIONS = ['activeTab', 'scripting', 'sidePanel', 'storage'];
 export const REQUIRED_SECRETS = ['EDGE_CLIENT_ID', 'EDGE_API_KEY'];
 
-const SEMVER_RE = /^\d+\.\d+\.\d+$/;
+const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const TAG_RE = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function parseSemver(version) {
-  const clean = String(version ?? '').trim().replace(/^v/, '');
-  if (!SEMVER_RE.test(clean)) {
-    throw new Error(`Expected strict X.Y.Z semver version, got: ${version}`);
+  if (typeof version !== 'string' || !SEMVER_RE.test(version)) {
+    throw new Error(`Expected strict canonical X.Y.Z semver version, got invalid input.`);
   }
-  return clean.split('.').map((n) => Number(n));
+  return version.split('.').map((n) => Number(n));
+}
+
+export function validateReleaseTag(tagName, packageVersion, lastPublished) {
+  if (typeof tagName !== 'string' || !TAG_RE.test(tagName)) {
+    throw new Error('Release tag must match strict anchored ^v(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$.');
+  }
+  const tagVersion = tagName.slice(1);
+  parseSemver(packageVersion);
+  parseSemver(lastPublished);
+  if (tagVersion !== packageVersion) {
+    throw new Error(`Release tag version (${tagVersion}) does not match package.json (${packageVersion}).`);
+  }
+  assertNewerVersion(tagVersion, lastPublished);
+  return tagVersion;
 }
 
 export function assertNewerVersion(candidate, lastPublished) {

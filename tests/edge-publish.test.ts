@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import {
   assertNewerVersion,
   runEdgeWorkflow,
   validateManifest,
+  validateReleaseTag,
 } from '../scripts/edge-publish.mjs';
 
 const validManifest = {
@@ -138,18 +139,18 @@ describe('edge-publish.mjs (Edge Add-ons API v1.1)', () => {
       sleepImpl: async () => {},
       fetchImpl: async (url, init) => {
         calls.push({ url: String(url), method: init.method, headers: init.headers });
-        return responses[idx++];
+        return responses[idx++]!;
       },
     });
     expect(res.status).toBe('submitted');
     expect(calls).toHaveLength(5);
-    expect(calls[0].method).toBe('POST');
-    expect(calls[0].url).toContain(`/v1/products/${EXPECTED_PRODUCT_ID}/submissions/draft/package`);
-    expect(calls[0].headers.Authorization).toBe(`ApiKey ${validEnv.EDGE_API_KEY}`);
-    expect(calls[0].headers['X-ClientID']).toBe(validEnv.EDGE_CLIENT_ID);
-    expect(calls[0].headers['Content-Type']).toBe('application/zip');
-    expect(calls[3].url).toContain(`/v1/products/${EXPECTED_PRODUCT_ID}/submissions`);
-    expect(calls[3].headers['Content-Type']).toBe('application/x-www-form-urlencoded');
+    expect(calls[0]!.method).toBe('POST');
+    expect(calls[0]!.url).toContain(`/v1/products/${EXPECTED_PRODUCT_ID}/submissions/draft/package`);
+    expect(calls[0]!.headers.Authorization).toBe(`ApiKey ${validEnv.EDGE_API_KEY}`);
+    expect(calls[0]!.headers['X-ClientID']).toBe(validEnv.EDGE_CLIENT_ID);
+    expect(calls[0]!.headers['Content-Type']).toBe('application/zip');
+    expect(calls[3]!.url).toContain(`/v1/products/${EXPECTED_PRODUCT_ID}/submissions`);
+    expect(calls[3]!.headers['Content-Type']).toBe('application/x-www-form-urlencoded');
   });
 
   it('aborts before publish on HTTP 409 conflict or failed upload', async () => {
@@ -196,5 +197,46 @@ describe('edge-publish.mjs (Edge Add-ons API v1.1)', () => {
       })
     ).rejects.toThrow(/InvalidPackage/);
     expect(step).toBe(2);
+  });
+
+  it('rejects malformed, leading-zero, and command-injection tags or versions', () => {
+    expect(validateReleaseTag('v0.2.4', '0.2.4', '0.2.3')).toBe('0.2.4');
+    const badTags = [
+      '0.2.4',
+      'v01.2.4',
+      'v0.02.4',
+      'v0.2.04',
+      'v0.2.4-rc.1',
+      'v0.2.4+build.1',
+      'v0.2.4 ',
+      'v0.2.4\n',
+      'v0.2.4; id',
+      'v0.2.4$(whoami)',
+      'v0.2.4`id`',
+      'v0.2.3',
+      'v0.2.2',
+      'v0.2.5',
+    ];
+    for (const bad of badTags) {
+      expect(() => validateReleaseTag(bad, '0.2.4', '0.2.3')).toThrow();
+    }
+  });
+
+  it('keeps workflow free of shell interpolation and workflow_dispatch live publish', () => {
+    const yml = readFileSync(path.join(process.cwd(), '.github', 'workflows', 'edge-release.yml'), 'utf8');
+    // Must not allow workflow_dispatch to trigger live submission.
+    expect(yml).not.toContain('inputs.dry_run');
+    expect(yml).toContain("github.event_name == 'push'");
+    // No GitHub expression interpolation inside any `run:` script block.
+    const runBlocks = yml.split(/^\s*run:\s*\|?\s*\r?\n/m).slice(1);
+    expect(runBlocks.length).toBeGreaterThanOrEqual(4);
+    for (const block of runBlocks) {
+      const lines: string[] = [];
+      for (const line of block.split(/\r?\n/)) {
+        if (/^\s{0,8}\S/.test(line) && !/^\s{10,}/.test(line)) break;
+        lines.push(line);
+      }
+      expect(lines.join('\n')).not.toContain('${{');
+    }
   });
 });

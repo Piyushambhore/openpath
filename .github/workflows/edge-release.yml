@@ -5,11 +5,7 @@ on:
     tags:
       - 'v[0-9]*.[0-9]*.[0-9]*'
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: Verify package and print v1.1 API calls without mutating Edge Add-ons
-        type: boolean
-        default: true
+    # Dry-run only. Manual dispatch can NEVER trigger a live Edge submission.
 
 permissions:
   contents: read
@@ -21,6 +17,7 @@ concurrency:
 jobs:
   build-and-verify:
     if: github.repository == 'Piyushambhore/openpath'
+    # Public GitHub standard free runner only (INR 0 cost).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -37,39 +34,47 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Determine version and verify tag is new and on main
+      - name: Validate strict semver tag and ancestry on main
         id: meta
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_FULL: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          LAST_PUBLISHED: ${{ vars.EDGE_LAST_PUBLISHED_VERSION }}
         run: |
           set -euo pipefail
-          last_published="${{ vars.EDGE_LAST_PUBLISHED_VERSION }}"
-          [[ -n "$last_published" ]] || last_published="0.2.3"
-          pkg_ver="$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")"
-          echo "version=$pkg_ver" >> "$GITHUB_OUTPUT"
-          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/v* ]]; then
-            tag_name="${{ github.ref_name }}"
-            [[ "$tag_name" == "v$pkg_ver" ]] || { echo "Tag $tag_name does not match package.json $pkg_ver"; exit 1; }
-            git fetch origin main --depth=200
+          last_published="${LAST_PUBLISHED:-0.2.3}"
+          pkg_ver="$(node -e "process.stdout.write(JSON.parse(require('fs').readFileSync('package.json','utf8')).version)")"
+          node --input-type=module -e "import {parseSemver} from './scripts/edge-publish.mjs'; parseSemver(process.argv[1]); parseSemver(process.argv[2]);" -- "$pkg_ver" "$last_published"
+          printf 'version=%s\n' "$pkg_ver" >> "$GITHUB_OUTPUT"
+
+          if [[ "$EVENT_NAME" == "push" && "$REF_FULL" == refs/tags/v* ]]; then
+            # Ensure tag commit is strictly reachable from origin/main (no untrusted branch tags).
+            git fetch --no-tags --depth=200 origin main
             git merge-base --is-ancestor HEAD origin/main
-            if node --input-type=module -e "import {assertNewerVersion} from './scripts/edge-publish.mjs'; assertNewerVersion('$pkg_ver','$last_published')"; then
-              echo "is_release_tag=true" >> "$GITHUB_OUTPUT"
+            if node --input-type=module -e "import {validateReleaseTag} from './scripts/edge-publish.mjs'; validateReleaseTag(process.argv[1], process.argv[2], process.argv[3]);" -- "$REF_NAME" "$pkg_ver" "$last_published"; then
+              printf 'is_release_tag=true\n' >> "$GITHUB_OUTPUT"
             else
-              echo "Skipping publish for historical/non-newer tag $tag_name (<= $last_published)."
-              echo "is_release_tag=false" >> "$GITHUB_OUTPUT"
+              printf 'Skipping publish for historical, non-canonical, or non-newer tag.\n'
+              printf 'is_release_tag=false\n' >> "$GITHUB_OUTPUT"
             fi
           else
-            echo "is_release_tag=false" >> "$GITHUB_OUTPUT"
+            printf 'is_release_tag=false\n' >> "$GITHUB_OUTPUT"
           fi
 
       - name: Install dependencies cleanly
         run: npm ci --no-audit --no-fund
 
-      - name: Typecheck and unit tests (incl. Edge v1.1 mock tests)
+      - name: Typecheck and unit tests (incl. Edge v1.1 mock & security regressions)
         run: |
           npm run typecheck
           npm test
 
-      - name: Build MV3 extension bundle and package root-manifest ZIP
+      - name: Build MV3 extension bundle and verify root-manifest ZIP
+        env:
+          PKG_VERSION: ${{ steps.meta.outputs.version }}
+          LAST_PUBLISHED: ${{ vars.EDGE_LAST_PUBLISHED_VERSION }}
         run: |
           set -euo pipefail
           npm run build
@@ -98,9 +103,9 @@ jobs:
           PY
           node scripts/edge-publish.mjs \
             --mode verify \
-            --zip "dist/edge/openpath-${{ steps.meta.outputs.version }}-edge-mv3.zip" \
+            --zip "dist/edge/openpath-${PKG_VERSION}-edge-mv3.zip" \
             --manifest .output/chrome-mv3/manifest.json \
-            --version "${{ steps.meta.outputs.version }}"
+            --version "$PKG_VERSION"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -111,12 +116,14 @@ jobs:
             .output/chrome-mv3/manifest.json
 
   publish-edge:
+    # Live submission runs ONLY on a verified newer semantic tag pushed from main,
+    # NEVER on pull_request or workflow_dispatch.
+    # NOTE on variable scope: job-level `if` reads REPOSITORY vars (`vars.*`),
+    # whereas inside the job ENVIRONMENT vars override repo vars. Both gates must be 'true'.
     if: >-
       github.repository == 'Piyushambhore/openpath' &&
-      (
-        (github.event_name == 'push' && needs.build-and-verify.outputs.is_release_tag == 'true') ||
-        (github.event_name == 'workflow_dispatch' && inputs.dry_run == false)
-      ) &&
+      github.event_name == 'push' &&
+      needs.build-and-verify.outputs.is_release_tag == 'true' &&
       vars.EDGE_PUBLISH_ENABLED == 'true'
     needs: [build-and-verify]
     runs-on: ubuntu-latest
@@ -138,18 +145,20 @@ jobs:
           name: edge-mv3-${{ needs.build-and-verify.outputs.version }}
           path: release
 
-      - name: Upload and submit via Edge Add-ons REST API v1.1
+      - name: Upload and submit via Edge Add-ons REST API v1.1 (fail-closed)
         env:
+          PKG_VERSION: ${{ needs.build-and-verify.outputs.version }}
           EDGE_PUBLISH_ENABLED: ${{ vars.EDGE_PUBLISH_ENABLED }}
           EDGE_COMMIT_SUBMISSION: ${{ vars.EDGE_COMMIT_SUBMISSION }}
           EDGE_LAST_PUBLISHED_VERSION: ${{ vars.EDGE_LAST_PUBLISHED_VERSION }}
           EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
           EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
         run: |
+          set -euo pipefail
           node scripts/edge-publish.mjs \
             --mode publish \
-            --zip "release/openpath-${{ needs.build-and-verify.outputs.version }}-edge-mv3.zip" \
+            --zip "release/openpath-${PKG_VERSION}-edge-mv3.zip" \
             --manifest release/manifest.json \
-            --version "${{ needs.build-and-verify.outputs.version }}" \
+            --version "$PKG_VERSION" \
             --product-id "c8717063-e5a8-4ed3-be25-0357cc9e5560" \
-            --notes "OpenPath v${{ needs.build-and-verify.outputs.version }} automated update."
+            --notes "OpenPath v${PKG_VERSION} automated update."
