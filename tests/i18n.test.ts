@@ -4,7 +4,8 @@ import { GLOSSARY_ENTRIES, UI_STRINGS, matchGlossaryForText } from '@openpath/co
 describe('localization and glossary', () => {
   it('provides complete UI strings for en, hi, and mr with explicit non-translation disclaimer', () => {
     for (const locale of ['en', 'hi', 'mr'] as const) {
-      expect(UI_STRINGS[locale].scanPage.length).toBeGreaterThan(0);
+      expect(UI_STRINGS[locale].startGuiding.length).toBeGreaterThan(0);
+      expect(UI_STRINGS[locale].showMeWhere.length).toBeGreaterThan(0);
       expect(UI_STRINGS[locale].languageNote.length).toBeGreaterThan(10);
       expect(UI_STRINGS[locale].safetyGuarantees.length).toBeGreaterThanOrEqual(5);
     }

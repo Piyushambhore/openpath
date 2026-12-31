@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenPath — Calm, Private Form Guide</title>
+    <meta name="description" content="Free, open-source, offline-first browser assistant that guides you through complex web forms one step at a time. No tracking, no servers, no auto-submit." />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header>
+      <a class="brand" href="./index.html">
+        <span class="mark" aria-hidden="true">OP</span>
+        <span>OpenPath</span>
+      </a>
+      <nav aria-label="Primary">
+        <a href="#install">Install</a>
+        <a href="./privacy.html">Privacy</a>
+        <a href="https://github.com/Piyushambhore/openpath">GitHub</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero">
+        <span class="pill">MIT Open Source · Offline · No Tracking</span>
+        <h1>Complete complex web forms one calm step at a time.</h1>
+        <p>OpenPath works alongside government portals, admissions forms, bookings, and clinic intake pages. It runs locally in your browser only when you click it — never sends data anywhere, never reads passwords or payment details, and never submits forms for you.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://github.com/Piyushambhore/openpath/releases">Download v0.2.0 pilot release</a>
+          <a class="btn btn-secondary" href="./privacy.html">Read Privacy Policy</a>
+        </div>
+      </section>
+
+      <section class="grid" aria-label="Key principles">
+        <article class="card">
+          <h2>One step at a time</h2>
+          <p>See one clear field name, one everyday sentence, and one <strong>Show me where</strong> button that highlights and focuses that field only when you click it.</p>
+        </article>
+        <article class="card">
+          <h2>Private by design</h2>
+          <p>Zero servers, zero analytics, zero API keys. Password, OTP, payment, banking, identity, medical-record, and file-upload fields are skipped without reading values.</p>
+        </article>
+        <article class="card">
+          <h2>Built for accessibility</h2>
+          <p>Keyboard navigation, screen-reader announcements, Windows High Contrast support, reduced-motion respect, opt-in local read-aloud, and English/Hindi/Marathi menus &amp; glossary.</p>
+        </article>
+      </section>
+
+      <section id="install" class="card">
+        <h2>Install the pilot build (Chrome / Edge / Firefox)</h2>
+        <p>OpenPath v0.2.0 is a <strong>local pilot prerelease</strong> while manual store-review checks are completed. It is not yet listed on browser extension stores.</p>
+        <ol>
+          <li>Download <code>openpath-0.2.0-chrome-edge-mv3.zip</code> (or <code>openpath-0.2.0-firefox-mv2.zip</code>) and <code>SHA256SUMS-0.2.0.txt</code> from <a href="https://github.com/Piyushambhore/openpath/releases">GitHub Releases</a>.</li>
+          <li>Verify the SHA-256 checksum, then unzip the archive to a folder containing <code>manifest.json</code>.</li>
+          <li>Open <code>chrome://extensions</code> or <code>edge://extensions</code> in a separate test profile, enable <strong>Developer mode</strong>, and click <strong>Load unpacked</strong>.</li>
+          <li>Open a form page, click the <strong>OpenPath</strong> toolbar icon, and tap <strong>Start guiding me</strong>.</li>
+        </ol>
+        <p><strong>Uninstall:</strong> Remove OpenPath from your extensions page. All extension-local storage is deleted immediately.</p>
+      </section>
+    </main>
+
+    <footer>
+      OpenPath is free, MIT-licensed software. No cookies, analytics, backend servers, or paid services are used on this page. Source and issues: <a href="https://github.com/Piyushambhore/openpath">github.com/Piyushambhore/openpath</a>.
+    </footer>
+  </body>
+</html>

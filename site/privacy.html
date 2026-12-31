@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — OpenPath</title>
+    <meta name="description" content="OpenPath privacy policy: local-first, offline, zero telemetry, no typed values collected." />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header>
+      <a class="brand" href="./index.html">
+        <span class="mark" aria-hidden="true">OP</span>
+        <span>OpenPath</span>
+      </a>
+      <nav aria-label="Primary">
+        <a href="./index.html">Home</a>
+        <a href="https://github.com/Piyushambhore/openpath">GitHub</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <article class="card">
+        <h1>OpenPath Privacy Policy</h1>
+        <p><strong>Effective date:</strong> Pilot v0.2.0 · MIT Open Source</p>
+        <p>This policy covers the OpenPath browser extension specifically. OpenPath runs locally on your device without servers, accounts, analytics, ads, or paid AI services.</p>
+
+        <h2>What OpenPath reads locally while guiding you</h2>
+        <p>Only after you click the OpenPath toolbar icon and tap <strong>Start guiding me</strong>, OpenPath reads visible, enabled, non-sensitive HTML form metadata in the active top-level tab (field type, label, legend, hint, required/format rules, and boolean completion status). Personal-looking patterns such as emails, long digit runs, PAN-like tokens, bearer tokens, and URL queries are scrubbed from extracted snippets.</p>
+        <p><em>Honest note:</em> On-device scanning still accesses visible non-sensitive page structure in memory while running. Nothing leaves your device.</p>
+
+        <h2>What OpenPath never accesses or stores</h2>
+        <ul>
+          <li>Typed form values (only boolean empty/filled/valid status).</li>
+          <li>Passwords, OTP/2FA codes, payment cards/CVVs, banking/IFSC/IBAN codes, identity numbers (Aadhaar, PAN, SSN, passport, etc.), medical-record numbers, secrets/tokens, or file uploads.</li>
+          <li>Browsing history, cookies, raw URL query parameters, or full page HTML.</li>
+          <li>Cross-origin embedded frames, closed shadow DOM, or custom <code>contenteditable</code> widgets.</li>
+        </ul>
+
+        <h2>Optional local storage</h2>
+        <ul>
+          <li><strong>Preferences:</strong> Your selected UI/glossary language (<code>en</code>, <code>hi</code>, or <code>mr</code>) and checkpoint toggle.</li>
+          <li><strong>Optional progress checkpoint (OFF by default):</strong> If you turn it on and save, OpenPath stores only origin (no path/query), a structural hash, non-personal completed field IDs (never values), and an expiry time (default 24 hours). Resuming always rechecks the live page.</li>
+        </ul>
+
+        <h2>Controls &amp; contact</h2>
+        <p>Delete saved progress anytime inside <strong>More → Save progress</strong>, or uninstall OpenPath to erase all extension-local storage. For questions or bug reports (never share real personal data), open an issue at <a href="https://github.com/Piyushambhore/openpath/issues">github.com/Piyushambhore/openpath/issues</a>.</p>
+      </article>
+    </main>
+
+    <footer>
+      OpenPath · MIT License · Zero network tracking.
+    </footer>
+  </body>
+</html>

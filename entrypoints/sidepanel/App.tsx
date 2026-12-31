@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildCheckpointFromSnapshot,
   reconcileCheckpointWithLiveScan,
@@ -26,8 +26,17 @@ import {
   saveLocalePreference,
 } from '@openpath/extension/storage';
 
-type PanelTab = 'steps' | 'fields' | 'glossary' | 'privacy';
+type ViewMode =
+  | 'guide'
+  | 'menu'
+  | 'all-fields'
+  | 'glossary'
+  | 'checkpoints'
+  | 'privacy'
+  | 'language';
+
 type FieldFilter = 'all' | 'missing' | 'invalid' | 'unknown';
+
 type PanelState =
   | 'idle'
   | 'loading'
@@ -38,7 +47,9 @@ type PanelState =
   | 'worker-restarted'
   | 'error';
 
-const TAB_ORDER: readonly PanelTab[] = ['steps', 'fields', 'glossary', 'privacy'];
+function cleanFieldTitle(label: string): string {
+  return label.replace(/\s*\*+\s*$/, '').trim() || label;
+}
 
 function statusIcon(status: FieldStatus): string {
   switch (status) {
@@ -55,9 +66,31 @@ function statusIcon(status: FieldStatus): string {
   }
 }
 
+function buildPlainSentence(field: SafeFieldDescriptor): string {
+  const siteHint = field.evidence.find(
+    (e) =>
+      e.source === 'aria-errormessage' ||
+      e.source === 'aria-describedby' ||
+      e.source === 'inline-hint'
+  )?.text;
+
+  if (field.status === 'invalid') {
+    return siteHint ? `${field.statusReason}. ${siteHint}` : `${field.statusReason}. Check this field on the website.`;
+  }
+  if (field.status === 'missing') {
+    const kindWord = field.kind === 'select' ? 'choice' : field.kind === 'checkbox' ? 'box' : `${field.kind} field`;
+    const base = `Fill in this required ${kindWord}.`;
+    return siteHint ? `${base} ${siteHint}` : base;
+  }
+  if (field.status === 'valid') {
+    return 'This field looks filled in. You can move to the next step.';
+  }
+  return siteHint ? `Optional field. ${siteHint}` : 'Optional field — check the website if you want to fill it in.';
+}
+
 export function App() {
   const [locale, setLocale] = useState<SupportedLocale>('en');
-  const [activeTab, setActiveTab] = useState<PanelTab>('steps');
+  const [view, setView] = useState<ViewMode>('guide');
   const [fieldFilter, setFieldFilter] = useState<FieldFilter>('all');
   const [fieldQuery, setFieldQuery] = useState('');
   const [glossaryQuery, setGlossaryQuery] = useState('');
@@ -65,6 +98,7 @@ export function App() {
   const [panelState, setPanelState] = useState<PanelState>('idle');
   const [snapshot, setSnapshot] = useState<OpenPathSnapshot | null>(null);
   const [boundTabId, setBoundTabId] = useState<number | null>(null);
+  const [currentFieldId, setCurrentFieldId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const [hasHighlight, setHasHighlight] = useState(false);
@@ -79,7 +113,6 @@ export function App() {
   const [reconciliation, setReconciliation] = useState<ReconciledCheckpoint | null>(null);
   const [checkpointNotice, setCheckpointNotice] = useState<string | null>(null);
 
-  const tabRefs = useRef<Partial<Record<PanelTab, HTMLButtonElement | null>>>({});
   const boundTabIdRef = useRef<number | null>(null);
   const snapshotRef = useRef<OpenPathSnapshot | null>(null);
   boundTabIdRef.current = boundTabId;
@@ -99,30 +132,26 @@ export function App() {
       setIsSpeaking(false);
       setSnapshot(null);
       setBoundTabId(null);
+      setCurrentFieldId(null);
       setHasHighlight(false);
       setSavedCheckpoint(null);
       setReconciliation(null);
       setErrorMsg(null);
       setPanelState(nextState);
+      setView('guide');
       announce(message);
     },
     [announce]
   );
 
-  // Stop any speech on unmount.
-  useEffect(() => {
-    return () => {
-      stopSpeech();
-    };
-  }, []);
+  useEffect(() => () => stopSpeech(), []);
 
-  // Load local preferences on mount (strictly local storage, zero network).
   useEffect(() => {
     void loadLocalePreference().then(setLocale);
     void loadCheckpointSettings().then(setCheckpointSettings);
   }, []);
 
-  // Keep snapshot synced ONLY with the bound active tab & documentToken; clear on tab switch/navigation.
+  // Listen to active-tab/navigation changes & live snapshot updates.
   useEffect(() => {
     if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) return;
     const listener = (message: unknown) => {
@@ -136,7 +165,6 @@ export function App() {
           }
           return;
         }
-        // Only clear if we currently hold a snapshot (prevents noisy alerts on idle).
         if (snapshotRef.current) {
           clearStaleState('stale-tab', UI_STRINGS[locale].staleTabTitle);
         }
@@ -146,12 +174,9 @@ export function App() {
       if (event.type === 'SNAPSHOT_UPDATED') {
         const currentTab = boundTabIdRef.current;
         const currentSnap = snapshotRef.current;
-
-        // Reject updates from a different tab when a snapshot is already bound.
         if (currentTab !== null && event.tabId !== undefined && event.tabId !== currentTab) {
           return;
         }
-        // Reject delayed debounced updates from an old document token on the same tab.
         if (
           currentSnap?.page.documentToken &&
           event.documentToken &&
@@ -159,27 +184,27 @@ export function App() {
         ) {
           return;
         }
-        // Reject cross-origin updates while a snapshot is active (require explicit rescan).
         if (currentSnap && currentSnap.page.origin !== event.snapshot.page.origin) {
           clearStaleState('stale-tab', UI_STRINGS[locale].staleTabTitle);
           return;
         }
-
         setSnapshot(event.snapshot);
-        if (event.tabId !== undefined) {
-          setBoundTabId(event.tabId);
-        }
+        if (event.tabId !== undefined) setBoundTabId(event.tabId);
         setPanelState('ready');
         setErrorMsg(null);
+        // Keep user on current field if it still exists, otherwise pick next actionable field.
+        setCurrentFieldId((prev) => {
+          if (prev && event.snapshot.fields.some((f) => f.fieldId === prev)) {
+            return prev;
+          }
+          return event.snapshot.taskGraph.nextRequiredFieldId ?? event.snapshot.fields[0]?.fieldId ?? null;
+        });
       }
     };
     chrome.runtime.onMessage.addListener(listener);
-    return () => {
-      chrome.runtime.onMessage.removeListener(listener);
-    };
+    return () => chrome.runtime.onMessage.removeListener(listener);
   }, [clearStaleState, locale]);
 
-  // Whenever snapshot changes, check opted-in checkpoint and reconcile against LIVE scan.
   useEffect(() => {
     if (!snapshot) {
       setSavedCheckpoint(null);
@@ -190,11 +215,7 @@ export function App() {
     void loadCheckpoint(snapshot.page.origin, snapshot.page.formFingerprint).then((record) => {
       if (cancelled) return;
       setSavedCheckpoint(record);
-      if (record) {
-        setReconciliation(reconcileCheckpointWithLiveScan(record, snapshot));
-      } else {
-        setReconciliation(null);
-      }
+      setReconciliation(record ? reconcileCheckpointWithLiveScan(record, snapshot) : null);
     });
     return () => {
       cancelled = true;
@@ -209,6 +230,107 @@ export function App() {
     void saveLocalePreference(next);
     announce(`${UI_STRINGS[next].languageLabel}: ${next.toUpperCase()}`);
   };
+
+  const handleScan = useCallback(async () => {
+    stopSpeech();
+    setIsSpeaking(false);
+    setSpeechNotice(null);
+    setPanelState('loading');
+    setErrorMsg(null);
+    setCheckpointNotice(null);
+    setView('guide');
+    try {
+      const response = (await chrome.runtime.sendMessage({
+        namespace: OPENPATH_MESSAGE_NAMESPACE,
+        type: 'REQUEST_SCAN',
+      })) as
+        | { ok?: boolean; errorCode?: string; error?: string; tabId?: number; snapshot?: unknown }
+        | undefined;
+
+      if (!response?.ok) {
+        setSnapshot(null);
+        setBoundTabId(null);
+        setCurrentFieldId(null);
+        setHasHighlight(false);
+        if (response?.errorCode === 'permission-needed') {
+          setPanelState('permission-needed');
+          announce(t.permissionNeededTitle);
+        } else if (response?.errorCode === 'unsupported-page') {
+          setPanelState('unsupported-page');
+          announce(t.unsupportedPageNotice);
+        } else {
+          setPanelState('error');
+          setErrorMsg(response?.error || 'Could not look at this page.');
+          announce(response?.error || 'Scan failed');
+        }
+        return;
+      }
+
+      const validated = validateOpenPathSnapshot(response.snapshot);
+      if (!validated) {
+        setPanelState('error');
+        setErrorMsg('This page returned unexpected data and was skipped safely.');
+        announce('Snapshot rejected safely');
+        return;
+      }
+
+      setSnapshot(validated);
+      setBoundTabId(typeof response.tabId === 'number' ? response.tabId : null);
+      setCurrentFieldId(validated.taskGraph.nextRequiredFieldId ?? validated.fields[0]?.fieldId ?? null);
+      setPanelState('ready');
+      announce(
+        t.progressOfRequired(
+          validated.taskGraph.counts.completedRequired,
+          validated.taskGraph.counts.requiredFields
+        )
+      );
+    } catch {
+      setPanelState('worker-restarted');
+      setErrorMsg(null);
+      announce(t.workerRestartedTitle);
+    }
+  }, [announce, t]);
+
+  const handleHighlight = useCallback(
+    async (field: SafeFieldDescriptor) => {
+      if (!snapshot) return;
+      try {
+        const res = (await chrome.runtime.sendMessage({
+          namespace: OPENPATH_MESSAGE_NAMESPACE,
+          type: 'REQUEST_HIGHLIGHT',
+          runtimeKey: field.runtimeKey,
+          expectedOrigin: snapshot.page.origin,
+          expectedTabId: boundTabId ?? undefined,
+          expectedDocumentToken: snapshot.page.documentToken,
+        })) as { ok?: boolean; errorCode?: string; error?: string } | undefined;
+        if (res?.ok) {
+          setHasHighlight(true);
+          announce(`Focused: ${cleanFieldTitle(field.label)}`);
+        } else if (res?.errorCode === 'tab-changed' || res?.errorCode === 'origin-mismatch') {
+          clearStaleState('stale-tab', t.staleTabTitle);
+        } else {
+          setErrorMsg(res?.error || 'That field moved. Tap Scan again.');
+        }
+      } catch {
+        setErrorMsg('Could not point to that field. Tap Scan again.');
+      }
+    },
+    [announce, boundTabId, clearStaleState, snapshot, t.staleTabTitle]
+  );
+
+  const handleClearHighlight = useCallback(async () => {
+    try {
+      await chrome.runtime.sendMessage({
+        namespace: OPENPATH_MESSAGE_NAMESPACE,
+        type: 'REQUEST_CLEAR_HIGHLIGHT',
+        expectedOrigin: snapshot?.page.origin,
+        expectedTabId: boundTabId ?? undefined,
+      });
+      setHasHighlight(false);
+    } catch {
+      // ignore benign close errors
+    }
+  }, [boundTabId, snapshot]);
 
   const handleReadAloud = useCallback(
     (text: string) => {
@@ -233,107 +355,6 @@ export function App() {
     setSpeechNotice(null);
   }, []);
 
-  const handleScan = useCallback(async () => {
-    stopSpeech();
-    setIsSpeaking(false);
-    setPanelState('loading');
-    setErrorMsg(null);
-    setCheckpointNotice(null);
-    try {
-      const response = (await chrome.runtime.sendMessage({
-        namespace: OPENPATH_MESSAGE_NAMESPACE,
-        type: 'REQUEST_SCAN',
-      })) as
-        | {
-            ok?: boolean;
-            errorCode?: string;
-            error?: string;
-            tabId?: number;
-            snapshot?: unknown;
-          }
-        | undefined;
-
-      if (!response?.ok) {
-        setSnapshot(null);
-        setBoundTabId(null);
-        setHasHighlight(false);
-        if (response?.errorCode === 'permission-needed') {
-          setPanelState('permission-needed');
-          announce(t.permissionNeededTitle);
-        } else if (response?.errorCode === 'unsupported-page') {
-          setPanelState('unsupported-page');
-          announce(t.unsupportedPageNotice);
-        } else {
-          setPanelState('error');
-          setErrorMsg(response?.error || 'Scan could not complete on this tab.');
-          announce(response?.error || 'Scan failed');
-        }
-        return;
-      }
-
-      const validated = validateOpenPathSnapshot(response.snapshot);
-      if (!validated) {
-        setPanelState('error');
-        setErrorMsg('Received snapshot failed OpenPath schema validation.');
-        announce('Snapshot rejected due to schema check');
-        return;
-      }
-
-      setSnapshot(validated);
-      setBoundTabId(typeof response.tabId === 'number' ? response.tabId : null);
-      setPanelState('ready');
-      announce(
-        `${validated.taskGraph.counts.completedRequired} of ${validated.taskGraph.counts.requiredFields} required fields complete, ${validated.taskGraph.counts.blockingFields} blocking.`
-      );
-    } catch {
-      setPanelState('worker-restarted');
-      setErrorMsg(null);
-      announce(t.workerRestartedTitle);
-    }
-  }, [announce, t.permissionNeededTitle, t.unsupportedPageNotice, t.workerRestartedTitle]);
-
-  const handleHighlight = useCallback(
-    async (field: SafeFieldDescriptor) => {
-      if (!snapshot) return;
-      try {
-        const res = (await chrome.runtime.sendMessage({
-          namespace: OPENPATH_MESSAGE_NAMESPACE,
-          type: 'REQUEST_HIGHLIGHT',
-          runtimeKey: field.runtimeKey,
-          expectedOrigin: snapshot.page.origin,
-          expectedTabId: boundTabId ?? undefined,
-          expectedDocumentToken: snapshot.page.documentToken,
-        })) as { ok?: boolean; errorCode?: string; error?: string } | undefined;
-        if (res?.ok) {
-          setHasHighlight(true);
-          announce(`Focused: ${field.label}`);
-        } else if (res?.errorCode === 'tab-changed' || res?.errorCode === 'origin-mismatch') {
-          clearStaleState('stale-tab', t.staleTabTitle);
-        } else {
-          setErrorMsg(res?.error || 'Field moved or is no longer visible. Rescan the page.');
-        }
-      } catch {
-        setErrorMsg('Unable to highlight this field. Rescan the page.');
-      }
-    },
-    [announce, boundTabId, clearStaleState, snapshot, t.staleTabTitle]
-  );
-
-  const handleClearHighlight = useCallback(async () => {
-    try {
-      await chrome.runtime.sendMessage({
-        namespace: OPENPATH_MESSAGE_NAMESPACE,
-        type: 'REQUEST_CLEAR_HIGHLIGHT',
-        expectedOrigin: snapshot?.page.origin,
-        expectedTabId: boundTabId ?? undefined,
-      });
-      setHasHighlight(false);
-      announce('Highlight cleared');
-    } catch {
-      // ignore benign close errors
-    }
-  }, [announce, boundTabId, snapshot]);
-
   const handleToggleCheckpointOptIn = async (checked: boolean) => {
     const next: CheckpointSettings = { ...checkpointSettings, optInEnabled: checked };
     setCheckpointSettings(next);
@@ -344,7 +365,6 @@ export function App() {
       setSavedCheckpoint(null);
       setReconciliation(null);
       setCheckpointNotice(t.checkpoint.deletedNotice);
-      announce(t.checkpoint.deletedNotice);
     }
   };
 
@@ -354,14 +374,10 @@ export function App() {
       ttlHours: checkpointSettings.ttlHours,
       existingCreatedAt: savedCheckpoint?.createdAt,
     });
-    const saved = await saveCheckpoint(record);
-    if (saved) {
+    if (await saveCheckpoint(record)) {
       setSavedCheckpoint(record);
       setReconciliation(reconcileCheckpointWithLiveScan(record, snapshot));
-      setCheckpointNotice(
-        `${t.checkpoint.savedLabel}: ${record.completedFieldIds.length} field IDs (no values).`
-      );
-      announce(t.checkpoint.savedLabel);
+      setCheckpointNotice(`${t.checkpoint.savedLabel}.`);
     }
   };
 
@@ -371,44 +387,32 @@ export function App() {
     setSavedCheckpoint(null);
     setReconciliation(null);
     setCheckpointNotice(t.checkpoint.deletedNotice);
-    announce(t.checkpoint.deletedNotice);
   };
 
-  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, current: PanelTab) => {
-    const idx = TAB_ORDER.indexOf(current);
-    let nextIdx = -1;
-    if (event.key === 'ArrowRight') nextIdx = (idx + 1) % TAB_ORDER.length;
-    if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + TAB_ORDER.length) % TAB_ORDER.length;
-    if (event.key === 'Home') nextIdx = 0;
-    if (event.key === 'End') nextIdx = TAB_ORDER.length - 1;
-    if (nextIdx >= 0) {
-      event.preventDefault();
-      const targetTab = TAB_ORDER[nextIdx]!;
-      setActiveTab(targetTab);
-      tabRefs.current[targetTab]?.focus();
-    }
-  };
+  const fields = snapshot?.fields ?? [];
+  const currentIndex = useMemo(() => {
+    if (!fields.length) return -1;
+    const found = fields.findIndex((f) => f.fieldId === currentFieldId);
+    if (found >= 0) return found;
+    return 0;
+  }, [fields, currentFieldId]);
 
-  const fieldsById = useMemo(() => {
-    const map = new Map<string, SafeFieldDescriptor>();
-    snapshot?.fields.forEach((f) => map.set(f.fieldId, f));
-    return map;
-  }, [snapshot]);
+  const currentField = currentIndex >= 0 ? fields[currentIndex] ?? null : null;
 
-  const nextRequiredField = snapshot?.taskGraph.nextRequiredFieldId
-    ? fieldsById.get(snapshot.taskGraph.nextRequiredFieldId) ?? null
-    : null;
+  const allRequiredDone =
+    snapshot !== null &&
+    snapshot.taskGraph.counts.requiredFields > 0 &&
+    snapshot.taskGraph.counts.missingRequired === 0 &&
+    snapshot.taskGraph.counts.invalidFields === 0;
 
   const filteredFields = useMemo(() => {
-    if (!snapshot) return [];
     const q = fieldQuery.trim().toLowerCase();
-    return snapshot.fields.filter((f) => {
+    return fields.filter((f) => {
       if (fieldFilter !== 'all' && f.status !== fieldFilter) return false;
       if (!q) return true;
-      const hay = `${f.label} ${f.section} ${f.kind} ${f.statusReason}`.toLowerCase();
-      return hay.includes(q);
+      return `${f.label} ${f.section} ${f.kind} ${f.statusReason}`.toLowerCase().includes(q);
     });
-  }, [snapshot, fieldFilter, fieldQuery]);
+  }, [fields, fieldFilter, fieldQuery]);
 
   const relevantGlossary = useMemo(() => {
     if (!snapshot) return [];
@@ -421,23 +425,13 @@ export function App() {
   const searchedGlossary = useMemo(() => {
     const q = glossaryQuery.trim().toLowerCase();
     if (!q) return GLOSSARY_ENTRIES;
-    return GLOSSARY_ENTRIES.filter((entry) => {
-      const hay = [
-        entry.term.en,
-        entry.term.hi,
-        entry.term.mr,
-        entry.plainDefinition[locale],
-        ...entry.matchTerms,
-      ]
+    return GLOSSARY_ENTRIES.filter((entry) =>
+      [entry.term.en, entry.term.hi, entry.term.mr, entry.plainDefinition[locale], ...entry.matchTerms]
         .join(' ')
-        .toLowerCase();
-      return hay.includes(q);
-    });
+        .toLowerCase()
+        .includes(q)
+    );
   }, [glossaryQuery, locale]);
-
-  const blockingCount =
-    snapshot?.taskGraph.counts.blockingFields ??
-    (snapshot ? snapshot.taskGraph.counts.missingRequired + snapshot.taskGraph.counts.invalidFields : 0);
 
   const progressPct = snapshot
     ? snapshot.taskGraph.counts.requiredFields > 0
@@ -448,94 +442,401 @@ export function App() {
       : 0
     : 0;
 
-  const renderFieldRow = (field: SafeFieldDescriptor) => {
-    const primaryEvidence = field.evidence.find(
-      (e) =>
-        e.source === 'aria-errormessage' ||
-        e.source === 'aria-describedby' ||
-        e.source === 'inline-hint' ||
-        e.source === 'constraint'
-    );
-    const speakPayload = `${field.label}. ${t.statusLabels[field.status]}. ${field.statusReason}.${
-      primaryEvidence ? ` ${primaryEvidence.text}` : ''
-    }`;
+  const goBack = () => {
+    if (currentIndex > 0) {
+      const target = fields[currentIndex - 1]!;
+      setCurrentFieldId(target.fieldId);
+      announce(cleanFieldTitle(target.label));
+    }
+  };
 
-    return (
-      <div key={field.fieldId} className="field-row">
-        <div className="field-top">
-          <div className="field-name">
-            {field.label}
-            {field.constraints.required && !field.label.trim().endsWith('*') && (
-              <span aria-label="required" style={{ color: 'var(--invalid-fg)' }}>
-                {' '}
-                *
-              </span>
-            )}
-          </div>
-          <span className={`status-badge status-${field.status}`}>
-            <span aria-hidden="true">{statusIcon(field.status)}</span>
-            {t.statusLabels[field.status]}
-          </span>
+  const goNext = () => {
+    if (currentIndex >= 0 && currentIndex < fields.length - 1) {
+      const target = fields[currentIndex + 1]!;
+      setCurrentFieldId(target.fieldId);
+      announce(cleanFieldTitle(target.label));
+    }
+  };
+
+  const renderHeader = () => (
+    <header className="topbar">
+      <div className="brand">
+        <span className="brand-mark" aria-hidden="true">
+          OP
+        </span>
+        <h1 className="brand-name">{t.appName}</h1>
+      </div>
+      <div className="topbar-controls">
+        <label htmlFor="openpath-locale" className="sr-only">
+          {t.languageLabel}
+        </label>
+        <select
+          id="openpath-locale"
+          className="lang-mini"
+          value={locale}
+          aria-label={t.languageLabel}
+          onChange={(e) => handleLocaleChange(e.target.value as SupportedLocale)}
+        >
+          <option value="en">EN</option>
+          <option value="hi">हिन्दी</option>
+          <option value="mr">मराठी</option>
+        </select>
+        <button
+          type="button"
+          className="btn-ghost"
+          onClick={() => setView(view === 'guide' ? 'menu' : 'guide')}
+        >
+          {view === 'guide' ? t.moreButton : t.backToGuide}
+        </button>
+      </div>
+    </header>
+  );
+
+  const renderStatusBanners = () => (
+    <>
+      {speechNotice && (
+        <div className="banner banner-ok" role="status">
+          {speechNotice}
         </div>
-
-        <div className="field-reason">
-          {field.statusReason} · <span>{field.kind}</span>
-          {field.repeatIndex !== undefined ? ` · ${t.repeatedGroupLabel} #${field.repeatIndex}` : ''}
+      )}
+      {errorMsg && (
+        <div className="banner banner-error" role="alert">
+          {errorMsg}
         </div>
+      )}
+      {panelState === 'stale-tab' && (
+        <div className="banner banner-warn" role="status">
+          <strong>{t.staleTabTitle}</strong>
+          {t.staleTabBody}
+        </div>
+      )}
+      {panelState === 'permission-needed' && (
+        <div className="banner banner-warn" role="alert">
+          <strong>{t.permissionNeededTitle}</strong>
+          {t.permissionNeededBody}
+        </div>
+      )}
+      {panelState === 'unsupported-page' && (
+        <div className="banner banner-warn" role="status">
+          {t.unsupportedPageNotice}
+        </div>
+      )}
+      {panelState === 'worker-restarted' && (
+        <div className="banner banner-warn" role="status">
+          <strong>{t.workerRestartedTitle}</strong>
+          {t.workerRestartedBody}
+        </div>
+      )}
+      {snapshot?.page.sessionExpiredDetected && (
+        <div className="banner banner-error" role="alert">
+          <strong>{t.sessionExpiredTitle}</strong>
+          {t.sessionExpiredBody}
+        </div>
+      )}
+      {snapshot?.page.authOrCaptchaDetected && (
+        <div className="banner banner-warn" role="status">
+          {t.authCaptchaWarning}
+        </div>
+      )}
+      {snapshot?.page.hasCrossOriginFrames && (
+        <div className="banner banner-warn" role="status">
+          {t.crossOriginWarning}
+        </div>
+      )}
+      {(snapshot?.privacy.untrustedInstructionWarnings ?? 0) > 0 && (
+        <div className="banner banner-warn" role="alert">
+          {t.untrustedTextWarning}
+        </div>
+      )}
+    </>
+  );
 
-        {primaryEvidence && (
-          <div className="evidence-box">
-            <strong>{t.evidenceLabel}:</strong> {primaryEvidence.text}
-          </div>
-        )}
-
-        {field.dependsOn.length > 0 && (
-          <div className="field-reason">
-            <strong>{t.dependsOnLabel}:</strong>{' '}
-            {field.dependsOn
-              .map((depId) => fieldsById.get(depId)?.label ?? depId)
-              .join(', ')}
-          </div>
-        )}
-
-        {field.uncertaintyNotes.length > 0 && (
-          <ul className="uncertainty-list" aria-label={t.uncertaintyLabel}>
-            {field.uncertaintyNotes.map((note, idx) => (
-              <li key={idx}>{note}</li>
-            ))}
-          </ul>
-        )}
-
-        <div className="field-actions">
-          <span
-            className={`rule-pill ${
-              field.ruleSource === 'site-provided' ? 'rule-site' : 'rule-inferred'
-            }`}
-          >
-            {field.ruleSource === 'site-provided'
-              ? t.ruleSource.siteProvided
-              : t.ruleSource.inferred}
-          </span>
-          <div className="btn-group">
-            {speechAvailable && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => handleReadAloud(speakPayload)}
-              >
-                {t.readAloud}
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => void handleHighlight(field)}
-            >
-              {t.focusField}
+  const renderSecondaryView = () => {
+    if (view === 'menu') {
+      return (
+        <section className="sub-list" aria-label={t.moreButton}>
+          <h2 className="menu-title">{t.moreButton}</h2>
+          <div className="menu-list">
+            <button type="button" className="menu-item" onClick={() => setView('all-fields')}>
+              <span>{t.menu.allFields}</span>
+              <span aria-hidden="true">›</span>
+            </button>
+            <button type="button" className="menu-item" onClick={() => setView('glossary')}>
+              <span>{t.menu.glossary}</span>
+              <span aria-hidden="true">›</span>
+            </button>
+            <button type="button" className="menu-item" onClick={() => setView('checkpoints')}>
+              <span>{t.menu.checkpoints}</span>
+              <span aria-hidden="true">›</span>
+            </button>
+            <button type="button" className="menu-item" onClick={() => setView('privacy')}>
+              <span>{t.menu.privacy}</span>
+              <span aria-hidden="true">›</span>
+            </button>
+            <button type="button" className="menu-item" onClick={() => setView('language')}>
+              <span>{t.menu.language}</span>
+              <span aria-hidden="true">›</span>
             </button>
           </div>
+          {snapshot && (
+            <button type="button" className="btn-secondary" onClick={() => void handleScan()}>
+              {t.rescanPage}
+            </button>
+          )}
+        </section>
+      );
+    }
+
+    if (view === 'all-fields') {
+      return (
+        <section className="sub-list" aria-label={t.menu.allFields}>
+          <div className="menu-header">
+            <h2 className="menu-title">{t.menu.allFields}</h2>
+            <button type="button" className="btn-ghost" onClick={() => setView('menu')}>
+              {t.moreButton}
+            </button>
+          </div>
+          {!snapshot ? (
+            <div className="sub-card">
+              <p>{t.noFieldsFound}</p>
+            </div>
+          ) : (
+            <>
+              <input
+                type="search"
+                className="search-input"
+                value={fieldQuery}
+                onChange={(e) => setFieldQuery(e.target.value)}
+                placeholder={t.fieldSearchPlaceholder}
+                aria-label={t.fieldSearchPlaceholder}
+              />
+              <div className="filter-row" role="group" aria-label="Filter fields">
+                {(['all', 'missing', 'invalid', 'unknown'] as const).map((filter) => (
+                  <button
+                    key={filter}
+                    type="button"
+                    className="filter-chip"
+                    aria-pressed={fieldFilter === filter}
+                    onClick={() => setFieldFilter(filter)}
+                  >
+                    {filter === 'all' ? t.fieldFilterAll : t.statusLabels[filter]}
+                  </button>
+                ))}
+              </div>
+              {filteredFields.length === 0 ? (
+                <div className="sub-card">
+                  <p>{t.noFieldsFound}</p>
+                </div>
+              ) : (
+                filteredFields.map((field) => (
+                  <article key={field.fieldId} className="sub-card">
+                    <div className="row-between">
+                      <h3>{cleanFieldTitle(field.label)}</h3>
+                      <span className={`status-pill status-${field.status}`}>
+                        <span aria-hidden="true">{statusIcon(field.status)}</span>
+                        {t.statusLabels[field.status]}
+                      </span>
+                    </div>
+                    <p>{buildPlainSentence(field)}</p>
+                    <div className="row-between">
+                      <span className="rule-tag">
+                        {field.ruleSource === 'site-provided'
+                          ? t.ruleSource.siteProvided
+                          : t.ruleSource.inferred}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        onClick={() => {
+                          setCurrentFieldId(field.fieldId);
+                          void handleHighlight(field);
+                        }}
+                      >
+                        {t.showMeWhere}
+                      </button>
+                    </div>
+                  </article>
+                ))
+              )}
+            </>
+          )}
+        </section>
+      );
+    }
+
+    if (view === 'glossary') {
+      return (
+        <section className="sub-list" aria-label={t.menu.glossary}>
+          <div className="menu-header">
+            <h2 className="menu-title">{t.menu.glossary}</h2>
+            <button type="button" className="btn-ghost" onClick={() => setView('menu')}>
+              {t.moreButton}
+            </button>
+          </div>
+          <input
+            type="search"
+            className="search-input"
+            value={glossaryQuery}
+            onChange={(e) => setGlossaryQuery(e.target.value)}
+            placeholder={t.glossarySearchPlaceholder}
+            aria-label={t.glossarySearchPlaceholder}
+          />
+          {!glossaryQuery.trim() && relevantGlossary.length > 0 && (
+            <div className="banner banner-ok">
+              {relevantGlossary.map((g) => g.term[locale]).join(' · ')}
+            </div>
+          )}
+          {searchedGlossary.length === 0 ? (
+            <div className="sub-card">
+              <p>{t.glossaryEmpty}</p>
+            </div>
+          ) : (
+            searchedGlossary.map((entry) => (
+              <article key={entry.id} className="sub-card">
+                <h3>{entry.term[locale]}</h3>
+                <p>{entry.plainDefinition[locale]}</p>
+                {speechAvailable && (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() =>
+                      handleReadAloud(`${entry.term[locale]}. ${entry.plainDefinition[locale]}`)
+                    }
+                  >
+                    {t.readAloud}
+                  </button>
+                )}
+              </article>
+            ))
+          )}
+        </section>
+      );
+    }
+
+    if (view === 'checkpoints') {
+      return (
+        <section className="sub-list" aria-label={t.menu.checkpoints}>
+          <div className="menu-header">
+            <h2 className="menu-title">{t.checkpoint.heading}</h2>
+            <button type="button" className="btn-ghost" onClick={() => setView('menu')}>
+              {t.moreButton}
+            </button>
+          </div>
+          <article className="sub-card">
+            <p>{t.checkpoint.description}</p>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={checkpointSettings.optInEnabled}
+                onChange={(e) => void handleToggleCheckpointOptIn(e.target.checked)}
+              />
+              <span>{t.checkpoint.optInToggle}</span>
+            </label>
+            <p>{t.checkpoint.resumeNote}</p>
+            {checkpointSettings.optInEnabled && snapshot && (
+              <div className="row-between">
+                <button type="button" className="btn-secondary btn-sm" onClick={() => void handleSaveCheckpoint()}>
+                  {t.checkpoint.saveButton}
+                </button>
+                {savedCheckpoint && (
+                  <button type="button" className="btn-danger" onClick={() => void handleDeleteCheckpoint()}>
+                    {t.checkpoint.deleteButton}
+                  </button>
+                )}
+              </div>
+            )}
+            {checkpointNotice && (
+              <div className="banner banner-ok" style={{ marginTop: 8 }}>
+                {checkpointNotice}
+              </div>
+            )}
+            {savedCheckpoint ? (
+              <p style={{ marginTop: 8 }}>
+                {t.checkpoint.savedLabel}: {savedCheckpoint.completedFieldIds.length} ·{' '}
+                {t.checkpoint.expiresLabel}: {new Date(savedCheckpoint.expiresAt).toLocaleString()}
+                {reconciliation && reconciliation.fingerprintMatched && !reconciliation.expired
+                  ? ` (${reconciliation.matchedStillValidIds.length} still done)`
+                  : ''}
+              </p>
+            ) : (
+              <p style={{ marginTop: 8 }}>{t.checkpoint.noneSaved}</p>
+            )}
+          </article>
+        </section>
+      );
+    }
+
+    if (view === 'language') {
+      return (
+        <section className="sub-list" aria-label={t.menu.language}>
+          <div className="menu-header">
+            <h2 className="menu-title">{t.menu.language}</h2>
+            <button type="button" className="btn-ghost" onClick={() => setView('menu')}>
+              {t.moreButton}
+            </button>
+          </div>
+          <article className="sub-card">
+            <p>{t.languageNote}</p>
+            <div className="filter-row">
+              {(
+                [
+                  ['en', 'English'],
+                  ['hi', 'हिन्दी (Hindi)'],
+                  ['mr', 'मराठी (Marathi)'],
+                ] as const
+              ).map(([code, label]) => (
+                <button
+                  key={code}
+                  type="button"
+                  className="filter-chip"
+                  aria-pressed={locale === code}
+                  onClick={() => handleLocaleChange(code)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </article>
+        </section>
+      );
+    }
+
+    // Privacy & details view
+    return (
+      <section className="sub-list" aria-label={t.privacyDetailsTitle}>
+        <div className="menu-header">
+          <h2 className="menu-title">{t.privacyDetailsTitle}</h2>
+          <button type="button" className="btn-ghost" onClick={() => setView('menu')}>
+            {t.moreButton}
+          </button>
         </div>
-      </div>
+        <article className="sub-card">
+          <h3>{t.safetyListTitle}</h3>
+          <ul className="plain-list">
+            {t.safetyGuarantees.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </article>
+        {snapshot && (
+          <article className="sub-card">
+            <h3>{t.privacyBadge}</h3>
+            <ul className="plain-list">
+              <li>{t.counts.completed}: {snapshot.taskGraph.counts.completedRequired}/{snapshot.taskGraph.counts.requiredFields}</li>
+              <li>{t.counts.blocking}: {snapshot.taskGraph.counts.blockingFields}</li>
+              <li>{t.counts.optional}: {snapshot.taskGraph.counts.optionalFields}</li>
+              <li>{t.counts.excludedSensitive}: {snapshot.privacy.excludedSensitiveCount}</li>
+              <li>Hidden excluded: {snapshot.privacy.excludedHiddenCount}</li>
+              <li>Disabled excluded: {snapshot.privacy.excludedDisabledCount}</li>
+              <li>Cross-origin frames (unsupported): {snapshot.privacy.crossOriginFrameCount}</li>
+              <li>Custom widgets (unsupported): {snapshot.privacy.unsupportedWidgetCount ?? 0}</li>
+              <li>Shadow roots detected: {snapshot.privacy.shadowRootCount ?? 0}</li>
+              <li>Personal patterns hidden: {snapshot.privacy.redactedPatternCount ?? 0}</li>
+            </ul>
+            <p style={{ marginTop: 8 }}>{t.privacyFooterNote}</p>
+          </article>
+        )}
+      </section>
     );
   };
 
@@ -549,182 +850,45 @@ export function App() {
         {announcement}
       </div>
 
-      <header className="app-header">
-        <div className="brand-row">
-          <div className="brand-title">
-            <span className="brand-mark" aria-hidden="true">
+      {renderHeader()}
+
+      <main id="main-panel" className="main-area" tabIndex={-1}>
+        {renderStatusBanners()}
+
+        {view !== 'guide' ? (
+          renderSecondaryView()
+        ) : !snapshot ? (
+          <section className="start-card">
+            <span className="start-logo" aria-hidden="true">
               OP
             </span>
-            <div>
-              <h1>{t.appName}</h1>
-              <p className="brand-tagline">{t.tagline}</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="badge-row">
-          <div className="privacy-pill">
-            <span aria-hidden="true">●</span>
-            <span>{t.privacyBadge}</span>
-          </div>
-          {isSpeaking && (
-            <button type="button" className="btn btn-danger btn-sm" onClick={handleStopSpeech}>
-              {t.stopSpeech}
-            </button>
-          )}
-        </div>
-
-        <div className="locale-row">
-          <label htmlFor="openpath-locale">{t.languageLabel}:</label>
-          <select
-            id="openpath-locale"
-            className="locale-select"
-            value={locale}
-            onChange={(e) => handleLocaleChange(e.target.value as SupportedLocale)}
-          >
-            <option value="en">English</option>
-            <option value="hi">हिन्दी (Hindi)</option>
-            <option value="mr">मराठी (Marathi)</option>
-          </select>
-        </div>
-        <p className="lang-disclaimer">{t.languageNote}</p>
-
-        <div className="action-bar">
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => void handleScan()}
-            disabled={panelState === 'loading'}
-          >
-            {panelState === 'loading'
-              ? t.scanning
-              : snapshot
-                ? t.rescanPage
-                : t.scanPage}
-          </button>
-          {hasHighlight && (
+            <p className="start-sentence">{t.startSentence}</p>
             <button
               type="button"
-              className="btn btn-secondary"
-              onClick={() => void handleClearHighlight()}
+              className="btn-primary"
+              onClick={() => void handleScan()}
+              disabled={panelState === 'loading'}
             >
-              {t.clearHighlight}
+              {panelState === 'loading' ? t.scanning : t.startGuiding}
             </button>
-          )}
-        </div>
-      </header>
-
-      <main id="main-panel" className="main-content" tabIndex={-1}>
-        {speechNotice && (
-          <div className="notice notice-info" role="status">
-            {speechNotice}
-          </div>
-        )}
-
-        {errorMsg && (
-          <div className="notice notice-danger" role="alert">
-            {errorMsg}
-          </div>
-        )}
-
-        {panelState === 'stale-tab' && (
-          <section className="notice notice-warning" role="status">
-            <strong>{t.staleTabTitle}</strong>
-            {t.staleTabBody}
-          </section>
-        )}
-
-        {panelState === 'permission-needed' && (
-          <section className="notice notice-warning" role="alert">
-            <strong>{t.permissionNeededTitle}</strong>
-            {t.permissionNeededBody}
-          </section>
-        )}
-
-        {panelState === 'unsupported-page' && (
-          <section className="notice notice-info" role="status">
-            {t.unsupportedPageNotice}
-          </section>
-        )}
-
-        {panelState === 'worker-restarted' && (
-          <section className="notice notice-warning" role="status">
-            <strong>{t.workerRestartedTitle}</strong>
-            {t.workerRestartedBody}
-          </section>
-        )}
-
-        {!snapshot ? (
-          <section className="empty-card">
-            <h2>{t.emptyStateTitle}</h2>
-            <p>{t.emptyStateBody}</p>
-            <h3 style={{ margin: '10px 0 4px', fontSize: 13 }}>{t.onboardingTitle}</h3>
-            <ol className="onboarding-list">
-              {t.onboardingSteps.map((step, i) => (
-                <li key={i}>{step}</li>
-              ))}
-            </ol>
+            <span className="start-privacy">{t.privacyBadge}</span>
           </section>
         ) : (
           <>
-            {snapshot.page.sessionExpiredDetected && (
-              <div className="notice notice-danger" role="alert">
-                <strong>{t.sessionExpiredTitle}</strong>
-                {t.sessionExpiredBody}
-              </div>
-            )}
-
-            {snapshot.page.authOrCaptchaDetected && (
-              <div className="notice notice-warning" role="status">
-                {t.authCaptchaWarning}
-              </div>
-            )}
-
-            {snapshot.page.hasCrossOriginFrames && (
-              <div className="notice notice-warning" role="status">
-                {t.crossOriginWarning} ({snapshot.privacy.crossOriginFrameCount})
-              </div>
-            )}
-
-            {(snapshot.privacy.unsupportedWidgetCount ?? 0) > 0 && (
-              <div className="notice notice-info" role="status">
-                {t.unsupportedWidgetsNote} ({snapshot.privacy.unsupportedWidgetCount})
-              </div>
-            )}
-
-            {(snapshot.privacy.shadowRootCount ?? 0) > 0 && (
-              <div className="notice notice-info" role="status">
-                {t.shadowRootsNote} ({snapshot.privacy.shadowRootCount})
-              </div>
-            )}
-
-            {snapshot.privacy.excludedSensitiveCount > 0 && (
-              <div className="notice notice-info" role="status">
-                {t.sensitiveExcludedNote} ({snapshot.privacy.excludedSensitiveCount})
-              </div>
-            )}
-
-            {(snapshot.privacy.redactedPatternCount ?? 0) > 0 && (
-              <div className="notice notice-info" role="status">
-                {t.redactedNotice} ({snapshot.privacy.redactedPatternCount})
-              </div>
-            )}
-
-            {snapshot.privacy.untrustedInstructionWarnings > 0 && (
-              <div className="notice notice-warning" role="alert">
-                {t.untrustedTextWarning} ({snapshot.privacy.untrustedInstructionWarnings})
-              </div>
-            )}
-
-            <section className="summary-card" aria-label="Form progress summary">
-              <div className="page-meta">
-                <span className="page-title">{snapshot.page.pageTitle || snapshot.page.origin}</span>
-                <span className="page-origin">
-                  {snapshot.page.origin}
-                  {snapshot.page.formCount > 1 ? ` · ${snapshot.page.formCount} forms` : ''}
+            <div className="progress-wrap">
+              <div className="progress-row">
+                <span>
+                  {snapshot.taskGraph.counts.requiredFields > 0
+                    ? t.progressOfRequired(
+                        snapshot.taskGraph.counts.completedRequired,
+                        snapshot.taskGraph.counts.requiredFields
+                      )
+                    : t.progressOptionalOnly(snapshot.taskGraph.counts.optionalFields)}
                 </span>
+                <button type="button" className="btn-ghost" onClick={() => void handleScan()}>
+                  {t.rescanPage}
+                </button>
               </div>
-
               {snapshot.taskGraph.counts.requiredFields > 0 && (
                 <div
                   className="progress-track"
@@ -732,331 +896,128 @@ export function App() {
                   aria-valuenow={progressPct}
                   aria-valuemin={0}
                   aria-valuemax={100}
-                  aria-label="Required field completion"
+                  aria-label={t.progressOfRequired(
+                    snapshot.taskGraph.counts.completedRequired,
+                    snapshot.taskGraph.counts.requiredFields
+                  )}
                 >
                   <div className="progress-fill" style={{ width: `${progressPct}%` }} />
                 </div>
               )}
-
-              <div className="counts-grid">
-                <div className="count-chip valid">
-                  <span className="num">
-                    {snapshot.taskGraph.counts.completedRequired}/
-                    {snapshot.taskGraph.counts.requiredFields}
-                  </span>
-                  <span className="lbl">{t.counts.completed}</span>
-                </div>
-                <div className="count-chip blocking">
-                  <span className="num">{blockingCount}</span>
-                  <span className="lbl">{t.counts.blocking}</span>
-                </div>
-                <div className="count-chip missing">
-                  <span className="num">{snapshot.taskGraph.counts.missingRequired}</span>
-                  <span className="lbl">{t.counts.missing}</span>
-                </div>
-                <div className="count-chip invalid">
-                  <span className="num">{snapshot.taskGraph.counts.invalidFields}</span>
-                  <span className="lbl">{t.counts.invalid}</span>
-                </div>
-                <div className="count-chip">
-                  <span className="num">{snapshot.taskGraph.counts.optionalFields}</span>
-                  <span className="lbl">{t.counts.optional}</span>
-                </div>
-                <div className="count-chip">
-                  <span className="num">{snapshot.privacy.excludedSensitiveCount}</span>
-                  <span className="lbl">{t.counts.excludedSensitive}</span>
-                </div>
-              </div>
-
-              {nextRequiredField && (
-                <div className="next-row">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => void handleHighlight(nextRequiredField)}
-                  >
-                    {t.nextRequired}: {nextRequiredField.label}
-                  </button>
-                </div>
-              )}
-            </section>
-
-            <div className="tablist" role="tablist" aria-label="OpenPath views">
-              {TAB_ORDER.map((tab) => (
-                <button
-                  key={tab}
-                  ref={(el) => {
-                    tabRefs.current[tab] = el;
-                  }}
-                  type="button"
-                  role="tab"
-                  id={`tab-${tab}`}
-                  aria-selected={activeTab === tab}
-                  aria-controls={`panel-${tab}`}
-                  tabIndex={activeTab === tab ? 0 : -1}
-                  className="tab-btn"
-                  onClick={() => setActiveTab(tab)}
-                  onKeyDown={(e) => handleTabKeyDown(e, tab)}
-                >
-                  {t.tabs[tab]}
-                </button>
-              ))}
             </div>
 
-            {activeTab === 'steps' && (
-              <section
-                id="panel-steps"
-                role="tabpanel"
-                aria-labelledby="tab-steps"
-                className="stack"
-              >
-                {snapshot.taskGraph.steps.length === 0 ? (
-                  <div className="empty-card">
-                    <p>{t.noFieldsFound}</p>
-                  </div>
-                ) : (
-                  snapshot.taskGraph.steps.map((step) => (
-                    <article key={step.stepId} className="step-card">
-                      <div className="step-header">
-                        <div>
-                          <h2 className="step-title">
-                            {step.order + 1}. {step.title}
-                          </h2>
-                          <div className="step-meta">
-                            <span
-                              className={`rule-pill ${
-                                step.ruleSource === 'site-provided' ? 'rule-site' : 'rule-inferred'
-                              }`}
-                            >
-                              {step.ruleSource === 'site-provided'
-                                ? t.ruleSource.siteProvided
-                                : t.ruleSource.inferred}
-                            </span>
-                            {step.isRepeatedGroup && (
-                              <span className="rule-pill rule-inferred">
-                                {t.repeatedGroupLabel}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        <span className="status-badge status-unknown">
-                          {step.completedRequiredCount}/{step.requiredCount} req
-                        </span>
-                      </div>
-
-                      <div className="step-fields">
-                        {step.fieldIds.map((fieldId) => {
-                          const field = fieldsById.get(fieldId);
-                          return field ? renderFieldRow(field) : null;
-                        })}
-                      </div>
-                    </article>
-                  ))
-                )}
+            {allRequiredDone ? (
+              <section className="done-card" aria-label={t.allDoneTitle}>
+                <span className="done-circle" aria-hidden="true">
+                  ✓
+                </span>
+                <h2>{t.allDoneTitle}</h2>
+                <p>{t.allDoneBody}</p>
+                <p style={{ fontSize: 12 }}>{t.allDoneNote}</p>
+                <div className="done-actions">
+                  <button type="button" className="btn-secondary" onClick={() => setView('all-fields')}>
+                    {t.reviewAllFields}
+                  </button>
+                  <button type="button" className="btn-secondary" onClick={() => void handleScan()}>
+                    {t.rescanPage}
+                  </button>
+                </div>
               </section>
-            )}
+            ) : !currentField ? (
+              <section className="start-card">
+                <p className="start-sentence">{t.noFieldsFound}</p>
+                <button type="button" className="btn-primary" onClick={() => void handleScan()}>
+                  {t.rescanPage}
+                </button>
+              </section>
+            ) : (
+              <article className="step-hero" aria-label={cleanFieldTitle(currentField.label)}>
+                <div className="step-meta-row">
+                  <span className="step-index-label">
+                    {t.stepCounter(currentIndex + 1, fields.length)}
+                  </span>
+                  <span className={`status-pill status-${currentField.status}`}>
+                    <span aria-hidden="true">{statusIcon(currentField.status)}</span>
+                    {t.statusLabels[currentField.status]}
+                  </span>
+                </div>
 
-            {activeTab === 'fields' && (
-              <section
-                id="panel-fields"
-                role="tabpanel"
-                aria-labelledby="tab-fields"
-                className="stack"
-              >
-                <input
-                  type="search"
-                  className="search-input"
-                  value={fieldQuery}
-                  onChange={(e) => setFieldQuery(e.target.value)}
-                  placeholder={t.fieldSearchPlaceholder}
-                  aria-label={t.fieldSearchPlaceholder}
-                />
-                <div className="filter-row" role="group" aria-label="Filter fields by status">
-                  {(['all', 'missing', 'invalid', 'unknown'] as const).map((filter) => (
-                    <button
-                      key={filter}
-                      type="button"
-                      className="filter-chip"
-                      aria-pressed={fieldFilter === filter}
-                      onClick={() => setFieldFilter(filter)}
-                    >
-                      {filter === 'all' ? t.fieldFilterAll : t.statusLabels[filter]}
+                <h2 className="field-heading">{cleanFieldTitle(currentField.label)}</h2>
+                <p className="field-sentence">{buildPlainSentence(currentField)}</p>
+
+                {currentField.uncertaintyNotes.length > 0 && (
+                  <p className="caution-line">{currentField.uncertaintyNotes[0]}</p>
+                )}
+
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => void handleHighlight(currentField)}
+                >
+                  {t.showMeWhere}
+                </button>
+
+                <div className="nav-row">
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={goBack}
+                    disabled={currentIndex <= 0}
+                  >
+                    ‹ {t.backStep}
+                  </button>
+
+                  {isSpeaking ? (
+                    <button type="button" className="btn-ghost" onClick={handleStopSpeech}>
+                      {t.stopSpeech}
                     </button>
-                  ))}
+                  ) : speechAvailable ? (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() =>
+                        handleReadAloud(
+                          `${cleanFieldTitle(currentField.label)}. ${buildPlainSentence(currentField)}`
+                        )
+                      }
+                    >
+                      {t.readAloud}
+                    </button>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={goNext}
+                    disabled={currentIndex >= fields.length - 1}
+                  >
+                    {t.nextStep} ›
+                  </button>
                 </div>
-                <div className="field-list">
-                  {filteredFields.length === 0 ? (
-                    <div className="empty-card">
-                      <p>{t.noFieldsFound}</p>
-                    </div>
-                  ) : (
-                    filteredFields.map(renderFieldRow)
-                  )}
-                </div>
-              </section>
+
+                {hasHighlight && (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ alignSelf: 'center', fontSize: 12 }}
+                    onClick={() => void handleClearHighlight()}
+                  >
+                    {t.clearHighlight}
+                  </button>
+                )}
+              </article>
             )}
 
-            {activeTab === 'glossary' && (
-              <section
-                id="panel-glossary"
-                role="tabpanel"
-                aria-labelledby="tab-glossary"
-                className="stack"
-              >
-                <input
-                  type="search"
-                  className="search-input"
-                  value={glossaryQuery}
-                  onChange={(e) => setGlossaryQuery(e.target.value)}
-                  placeholder={t.glossarySearchPlaceholder}
-                  aria-label={t.glossarySearchPlaceholder}
-                />
-
-                {!glossaryQuery.trim() && relevantGlossary.length > 0 && (
-                  <div className="notice notice-info">
-                    <strong>Detected on this page</strong>
-                    {relevantGlossary.map((g) => g.term[locale]).join(' · ')}
-                  </div>
+            {(snapshot.privacy.excludedSensitiveCount > 0 ||
+              (snapshot.privacy.unsupportedWidgetCount ?? 0) > 0) && (
+              <div className="quiet-notes">
+                {snapshot.privacy.excludedSensitiveCount > 0 && (
+                  <p>{t.skippedQuietNote(snapshot.privacy.excludedSensitiveCount)}</p>
                 )}
-
-                {searchedGlossary.length === 0 ? (
-                  <div className="empty-card">
-                    <p>{t.glossaryEmpty}</p>
-                  </div>
-                ) : (
-                  searchedGlossary.map((entry) => (
-                    <article key={entry.id} className="glossary-card">
-                      <h3>{entry.term[locale]}</h3>
-                      <p>{entry.plainDefinition[locale]}</p>
-                      <p className="note">{entry.exampleNote[locale]}</p>
-                      {speechAvailable && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          style={{ marginTop: 6 }}
-                          onClick={() =>
-                            handleReadAloud(
-                              `${entry.term[locale]}. ${entry.plainDefinition[locale]}`
-                            )
-                          }
-                        >
-                          {t.readAloud}
-                        </button>
-                      )}
-                    </article>
-                  ))
+                {(snapshot.privacy.unsupportedWidgetCount ?? 0) > 0 && (
+                  <p>{t.unsupportedQuietNote(snapshot.privacy.unsupportedWidgetCount ?? 0)}</p>
                 )}
-              </section>
-            )}
-
-            {activeTab === 'privacy' && (
-              <section
-                id="panel-privacy"
-                role="tabpanel"
-                aria-labelledby="tab-privacy"
-                className="stack"
-              >
-                <article className="step-card">
-                  <h2 className="step-title">{t.checkpoint.heading}</h2>
-                  <p className="field-reason">{t.checkpoint.description}</p>
-
-                  <label className="checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={checkpointSettings.optInEnabled}
-                      onChange={(e) => void handleToggleCheckpointOptIn(e.target.checked)}
-                    />
-                    <span>{t.checkpoint.optInToggle}</span>
-                  </label>
-
-                  <p className="field-reason">{t.checkpoint.resumeNote}</p>
-
-                  {checkpointSettings.optInEnabled && (
-                    <div className="action-bar">
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => void handleSaveCheckpoint()}
-                      >
-                        {t.checkpoint.saveButton}
-                      </button>
-                      {savedCheckpoint && (
-                        <button
-                          type="button"
-                          className="btn btn-danger btn-sm"
-                          onClick={() => void handleDeleteCheckpoint()}
-                        >
-                          {t.checkpoint.deleteButton}
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {checkpointNotice && (
-                    <div className="notice notice-success" style={{ marginTop: 8 }}>
-                      {checkpointNotice}
-                    </div>
-                  )}
-
-                  {savedCheckpoint ? (
-                    <div className="evidence-box" style={{ marginTop: 8 }}>
-                      <div>
-                        <strong>{t.checkpoint.savedLabel}:</strong>{' '}
-                        {savedCheckpoint.completedFieldIds.length} field IDs (no values)
-                      </div>
-                      <div>
-                        <strong>{t.checkpoint.expiresLabel}:</strong>{' '}
-                        {new Date(savedCheckpoint.expiresAt).toLocaleString()}
-                      </div>
-                      {reconciliation && reconciliation.fingerprintMatched && !reconciliation.expired && (
-                        <div>
-                          Live check: {reconciliation.matchedStillValidIds.length} still valid,{' '}
-                          {reconciliation.regressedMissingOrInvalidIds.length} now missing/invalid
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="field-reason" style={{ marginTop: 8 }}>
-                      {t.checkpoint.noneSaved}
-                    </p>
-                  )}
-                </article>
-
-                <article className="step-card">
-                  <h2 className="step-title">Privacy scan report</h2>
-                  <ul className="guarantee-list">
-                    <li>Typed values captured: 0 (valuesCaptured = false)</li>
-                    <li>Hidden fields excluded: {snapshot.privacy.excludedHiddenCount}</li>
-                    <li>Disabled fields excluded: {snapshot.privacy.excludedDisabledCount}</li>
-                    <li>Sensitive / upload fields skipped: {snapshot.privacy.excludedSensitiveCount}</li>
-                    <li>Personal patterns redacted: {snapshot.privacy.redactedPatternCount ?? 0}</li>
-                    <li>Cross-origin iframes (unsupported): {snapshot.privacy.crossOriginFrameCount}</li>
-                    <li>Custom ARIA / contenteditable (unsupported): {snapshot.privacy.unsupportedWidgetCount ?? 0}</li>
-                    <li>Open shadow roots detected: {snapshot.privacy.shadowRootCount ?? 0}</li>
-                    <li>Untrusted instruction warnings: {snapshot.privacy.untrustedInstructionWarnings}</li>
-                  </ul>
-                  {Object.keys(snapshot.privacy.excludedByCategory).length > 0 && (
-                    <div className="field-reason" style={{ marginTop: 6 }}>
-                      Skipped categories:{' '}
-                      {Object.entries(snapshot.privacy.excludedByCategory)
-                        .map(([cat, count]) => `${cat}: ${count}`)
-                        .join(', ')}
-                    </div>
-                  )}
-                  <p className="field-reason" style={{ marginTop: 6 }}>
-                    Honest limit: on-device scanning still reads visible, non-sensitive page structure in memory while running. Nothing leaves this device.
-                  </p>
-                </article>
-
-                <article className="step-card">
-                  <h2 className="step-title">{t.safetyListTitle}</h2>
-                  <ul className="guarantee-list">
-                    {t.safetyGuarantees.map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
-                </article>
-              </section>
+              </div>
             )}
           </>
         )}
